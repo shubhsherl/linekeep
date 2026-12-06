@@ -169,6 +169,7 @@ export const voiceClientJavaScript = String.raw`
     nameField.input.maxLength = 80;
     nameField.input.required = true;
     const controls = {};
+    let followUpPanel = null;
     const groups = new Map();
     for (const field of provider.fields) {
       const key = field.group || '';
@@ -190,7 +191,7 @@ export const voiceClientJavaScript = String.raw`
       }
       const options = { createCustomers: createField.value(), storeTranscripts: transcriptField.value(), storeRecordings: recordingField.value() };
       if (!agent) {
-        const result = await api('/voice/agents', { method: 'POST', body: JSON.stringify({ name, provider: provider.id, config, secrets, options }) });
+        const result = await api('/voice/agents', { method: 'POST', body: JSON.stringify({ name, provider: provider.id, config, secrets, options, interestedFollowUp: followUpPanel.value() }) });
         voiceUpsert(result.agent);
         voiceState.reveal = { agentId: result.agent.id, token: result.token, setup: result.agent.setup };
         voiceState.view = 'edit';
@@ -200,7 +201,7 @@ export const voiceClientJavaScript = String.raw`
         byId('voice-token-panel').scrollIntoView({ block: 'start' });
         return;
       }
-      const result = await api('/voice/agents/' + encodeURIComponent(agent.id), { method: 'PATCH', body: JSON.stringify({ name, enabled: enabledField.value(), config, secrets, options }) });
+      const result = await api('/voice/agents/' + encodeURIComponent(agent.id), { method: 'PATCH', body: JSON.stringify({ name, enabled: enabledField.value(), config, secrets, options, interestedFollowUp: followUpPanel.value() }) });
       voiceUpsert(result.agent);
       renderVoiceEditor();
       note(byId('settings-voice-status'), 'Saved.');
@@ -232,6 +233,8 @@ export const voiceClientJavaScript = String.raw`
     options.append(createField.node, transcriptField.node, recordingField.node);
     if (agent) options.append(enabledField.node);
     form.append(options);
+    followUpPanel = voiceFollowUpPanel(ui, agent);
+    form.append(followUpPanel.node);
     if (!agent) form.append(element('p', 'After you save, the token, the Result URL and the text to paste into the vendor’s console appear here.', 'hint'));
     form.append(actionRow(ui, saveButton(ui)), ui.status, ui.error);
     ui.body.append(form);
@@ -331,6 +334,161 @@ export const voiceClientJavaScript = String.raw`
   }
 
   // ---- AI calls: one call as a list item, and a paged list of them ----
+  // ---- When someone is interested: the agent's follow-up options (Config) and what it did for a call (lists) ----
+  const VOICE_FOLLOWUP_DEFAULTS = { enabled: false, interestField: 'interested', assignEmployeeIds: [], template: { name: 'intro_message_english', language: 'en', params: [] }, districtField: 'district', stateField: 'state', updateCustomerLocation: true };
+  const VOICE_PARAM_SOURCES = [['customer_name', 'Customer name'], ['handler_name', 'Handled by: name'], ['handler_phone', 'Handled by: phone number'], ['custom', 'Fixed text']];
+  const VOICE_INTRO_REASONS = {
+    not_on_whatsapp: 'the number is not on WhatsApp', rate_limited: 'WhatsApp is limiting messages', send_failed: 'WhatsApp could not send it',
+    template_unavailable: 'the template is missing or cannot be sent', header_image_required: 'the template needs a header file (Config > WhatsApp Business)',
+    missing_value: 'a template value was empty (for example the employee has no phone number)', no_handler: 'no handler for the template',
+    whatsapp_off: 'WhatsApp is not turned on', recent_template: 'a template was already sent in the last 24 hours'
+  };
+  function voiceFollowUpChip(followUp) {
+    const who = followUp.employee ? followUp.employee.name : '';
+    const why = followUp.reason ? VOICE_INTRO_REASONS[followUp.reason] || '' : '';
+    let text = 'Follow-up done';
+    let tone = 'deleted';
+    if (followUp.status === 'assigned_sent') { text = 'Assigned to ' + who + ' · intro sent'; tone = 'complete'; }
+    else if (followUp.status === 'assigned_send_failed') { text = 'Assigned to ' + who + ' · intro not sent' + (why ? ' (' + why + ')' : ''); tone = 'pending'; }
+    else if (followUp.status === 'assigned_send_skipped') { text = 'Assigned to ' + who + ' · intro skipped' + (why ? ' (' + why + ')' : ''); tone = 'deleted'; }
+    else if (followUp.status === 'skipped_already_assigned') { text = 'Already handled by ' + who; }
+    else if (followUp.status === 'skipped_no_employee') { text = 'Not assigned: no employee in the list is available'; tone = 'pending'; }
+    else if (followUp.status === 'skipped_no_customer') { text = 'Not assigned: the customer is no longer available'; tone = 'pending'; }
+    else if (followUp.status === 'error') { text = 'Follow-up failed'; tone = 'failed'; }
+    const line = element('p', undefined, 'ai-call-followup');
+    line.append(element('span', text, 'badge ' + tone));
+    return line;
+  }
+
+  function voiceFollowUpPanel(ui, agent) {
+    const saved = agent ? agent.interestedFollowUp : VOICE_FOLLOWUP_DEFAULTS;
+    const state = {
+      template: { name: saved.template.name, language: saved.template.language },
+      params: saved.template.params.map((param) => ('value' in param ? { source: 'custom', value: param.value } : { source: param.source, value: '' })),
+      templates: null, loadError: ''
+    };
+    const panel = formPanel('When someone is interested', 'When a completed call says the person is interested, Linekeep hands the customer to the next employee below, one after another, and sends them the WhatsApp intro message. A customer who already has a handler (other than a manager) is left with that handler and gets no intro. A blank district or state is filled from the call.');
+    panel.id = 'voice-followup-panel';
+    const enabled = switchField(ui, 'followupEnabled', 'Follow up automatically when a call says the person is interested', saved.enabled);
+    const interest = textField(ui, 'followupInterest', 'Answer that means interested', saved.interestField, { hint: 'The name of the extracted field, for example interested. Yes, true, interested, haan and हाँ count; anything else does not.' });
+    const district = textField(ui, 'followupDistrict', 'District answer', saved.districtField);
+    const stateField = textField(ui, 'followupState', 'State answer', saved.stateField);
+    for (const field of [interest, district, stateField]) field.input.maxLength = 120;
+    const location = switchField(ui, 'followupLocation', 'Fill the customer’s blank district and state from the call', saved.updateCustomerLocation);
+
+    const people = element('fieldset', undefined, 'choice-group');
+    people.append(element('legend', 'Employees who receive interested customers'));
+    people.append(element('p', 'Customers go to the ticked employees in the order listed, then it starts over. Managers and inactive employees cannot be chosen.', 'hint'));
+    const choices = element('div', undefined, 'choice-list');
+    const eligible = Array.from(employees.values()).filter((employee) => employee.active && employee.role !== 'manager');
+    const entries = eligible.map((employee) => ({ employee, usable: true }));
+    for (const id of saved.assignEmployeeIds) {
+      if (!eligible.some((employee) => employee.id === id)) entries.push({ employee: employees.get(id) || { id, name: 'Unknown employee' }, usable: false });
+    }
+    entries.sort((a, b) => a.employee.name.localeCompare(b.employee.name) || a.employee.id.localeCompare(b.employee.id));
+    const boxes = [];
+    for (const entry of entries) {
+      const label = element('label', undefined, 'checkbox-filter');
+      const box = element('input');
+      box.type = 'checkbox';
+      box.value = entry.employee.id;
+      box.checked = saved.assignEmployeeIds.includes(entry.employee.id);
+      label.append(box, document.createTextNode(entry.employee.name + (entry.usable ? '' : ' (inactive or a manager: untick to save)')));
+      choices.append(label);
+      boxes.push(box);
+    }
+    if (!entries.length) choices.append(element('p', 'There are no active employees who are not managers. Add employees first.', 'hint'));
+    people.append(choices);
+
+    const templateBox = element('div', undefined, 'cfg-followup-template');
+    const templateStatus = element('p', undefined, 'hint');
+    templateStatus.setAttribute('role', 'status');
+    function paramsNeeded() {
+      const template = state.templates && state.templates.find((entry) => entry.name === state.template.name && entry.language === state.template.language);
+      return template ? template.variables : null;
+    }
+    function renderTemplate() {
+      const nodes = [];
+      if (!whatsappAvailable()) {
+        nodes.push(element('p', 'WhatsApp is turned off, so the intro message is skipped (the customer is still assigned). Template: ' + state.template.name + ' (' + state.template.language + ').', 'hint'));
+      } else if (!state.templates) {
+        nodes.push(element('p', state.loadError || 'Loading templates…', state.loadError ? 'error-text' : 'hint'));
+      } else {
+        const select = element('select');
+        select.id = 'set-voice-followupTemplate';
+        const key = (name, language) => name + '|' + language;
+        const known = state.templates.some((entry) => entry.name === state.template.name && entry.language === state.template.language);
+        const options = state.templates.map((entry) => { const option = element('option', entry.name + ' · ' + entry.language); option.value = key(entry.name, entry.language); return option; });
+        if (!known) { const option = element('option', state.template.name + ' · ' + state.template.language + ' (not found or not sendable)'); option.value = key(state.template.name, state.template.language); options.unshift(option); }
+        select.replaceChildren(...options);
+        select.value = key(state.template.name, state.template.language);
+        select.addEventListener('change', () => {
+          const [name, language] = select.value.split('|');
+          state.template = { name, language };
+          state.params = voiceDefaultParams((paramsNeeded() || []).length);
+          renderTemplate();
+        });
+        const label = element('label', 'Intro template');
+        label.append(select);
+        nodes.push(label);
+        const variables = paramsNeeded();
+        if (variables) {
+          if (state.params.length === 0 && variables.length > 0) state.params = voiceDefaultParams(variables.length);
+          while (state.params.length < variables.length) state.params.push({ source: 'custom', value: '' });
+          state.params.length = variables.length;
+          variables.forEach((variable, index) => {
+            const row = element('div', undefined, 'bulk-var');
+            row.append(element('span', '{{' + variable.key + '}}' + (variable.example ? ' (for example ' + variable.example + ')' : '')));
+            const source = element('select');
+            source.setAttribute('aria-label', 'Fill {{' + variable.key + '}} with');
+            for (const [value, text] of VOICE_PARAM_SOURCES) { const option = element('option', text); option.value = value; source.append(option); }
+            source.value = state.params[index].source;
+            const fixed = element('input');
+            fixed.type = 'text';
+            fixed.maxLength = 1024;
+            fixed.autocomplete = 'off';
+            fixed.setAttribute('aria-label', 'Fixed text for {{' + variable.key + '}}');
+            fixed.value = state.params[index].value;
+            fixed.hidden = state.params[index].source !== 'custom';
+            source.addEventListener('change', () => { state.params[index].source = source.value; fixed.hidden = source.value !== 'custom'; if (!fixed.hidden) fixed.focus(); });
+            fixed.addEventListener('input', () => { fixed.value = fixed.value.replace(/[\t\r\n]+/g, ' '); state.params[index].value = fixed.value; });
+            row.append(source, fixed);
+            nodes.push(row);
+          });
+          if (!variables.length) nodes.push(element('p', 'This template has no variables.', 'hint'));
+          const current = state.templates.find((entry) => entry.name === state.template.name && entry.language === state.template.language);
+          if (current && current.headerFormat !== 'NONE' && current.headerFormat !== 'TEXT' && !current.headerImageConfigured) {
+            nodes.push(element('p', 'This template needs a header ' + current.headerFormat.toLowerCase() + '. Set a default under Config > WhatsApp Business > Template images, or the intro cannot be sent.', 'error-text'));
+          }
+        }
+      }
+      templateBox.replaceChildren(...nodes, templateStatus);
+    }
+    renderTemplate();
+    if (whatsappAvailable()) {
+      fetchTemplateList().then((list) => { state.templates = list.filter((entry) => entry.sendable); renderTemplate(); })
+        .catch((error) => { state.loadError = 'Could not load templates. ' + errorMessage(error); renderTemplate(); });
+    }
+
+    panel.append(enabled.node, fieldGrid(interest, district, stateField), location.node, people, templateBox);
+    return {
+      node: panel,
+      value() {
+        const ids = boxes.filter((box) => box.checked).map((box) => box.value);
+        if (enabled.value() && !ids.length) throw new Error('Tick at least one employee under When someone is interested.');
+        const params = state.params.map((param) => (param.source === 'custom' ? { value: param.value.trim() } : { source: param.source }));
+        if (params.some((param) => 'value' in param && !param.value)) throw new Error('Enter the fixed text for every template variable you set to Fixed text.');
+        return {
+          enabled: enabled.value(), interestField: interest.value(), districtField: district.value(), stateField: stateField.value(), updateCustomerLocation: location.value(),
+          assignEmployeeIds: ids, template: { name: state.template.name, language: state.template.language, params }
+        };
+      }
+    };
+  }
+  function voiceDefaultParams(count) {
+    return Array.from({ length: count }, (_, index) => ({ source: ['customer_name', 'handler_name', 'handler_phone'][index] || 'custom', value: '' }));
+  }
+
   function voiceFactList(call) {
     const list = element('dl', undefined, 'device-facts ai-call-facts');
     const add = (label, value) => { if (value !== '' && value !== null && value !== undefined) list.append(fact(label, value)); };
@@ -404,6 +562,7 @@ export const voiceClientJavaScript = String.raw`
     if (typeof call.durationSeconds === 'number') head.append(element('span', durationText(call.durationSeconds), 'ai-call-duration'));
     item.append(head);
     if (call.summary) item.append(element('p', call.summary, 'ai-call-summary'));
+    if (call.followUp) item.append(voiceFollowUpChip(call.followUp));
     if (call.errorCode) item.append(element('p', 'Could not be sent. ' + voiceReason(call.errorCode), 'error-text'));
     const details = element('details', undefined, 'ai-call-details');
     details.append(element('summary', 'Details'));

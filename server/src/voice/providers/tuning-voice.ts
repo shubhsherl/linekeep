@@ -7,9 +7,11 @@ import type { DispatchItem, DispatchOptions, DispatchRequest, GuideBlock, Provid
  * URL is the only credential); the flow's HTTP API step posts the result back to Linekeep with a bearer token.
  */
 
+/** The extraction fields of the production Tuning flow; a new agent starts with them and the result body is built from them. */
+export const DEFAULT_EXTRACT_FIELDS = "lead_name, business_name, deals_in_medicines, interested, district, state, business_type, callback_requested, preferred_callback_time, preferred_language, do_not_call, review_notes";
 /** Names of the AI-extraction fields the flow defines; each becomes `{{extract.<name>}}` in the result body. */
 function extractNames(config: Record<string, string>): string[] {
-  return (config.extractFields ?? "").split(",").map((name) => name.trim()).filter(Boolean).slice(0, 20);
+  return (config.extractFields ?? DEFAULT_EXTRACT_FIELDS).split(",").map((name) => name.trim()).filter(Boolean).slice(0, 20);
 }
 
 const WEBHOOK_BATCH = 25;
@@ -66,9 +68,9 @@ export const tuningVoice: VoiceProvider = {
       help: "Copy it from the flow's Webhook intake tile. The token inside the address is the secret, so it is stored encrypted and never shown again. If you get a new URL on the tile, paste it here.",
     },
     {
-      key: "extractFields", label: "Extracted field names (optional)", kind: "text", format: "names", maxLength: 400,
-      placeholder: "interested, budget, callback_time",
-      help: "The field names your flow's AI extraction step defines, separated by commas. They are added to the result body below so they show up under each call.",
+      key: "extractFields", label: "Extracted field names", kind: "text", format: "names", maxLength: 400, default: DEFAULT_EXTRACT_FIELDS,
+      placeholder: DEFAULT_EXTRACT_FIELDS,
+      help: "The field names your flow's AI extraction step defines, separated by commas. It starts with the production flow's list; change it if your flow differs. The names go into the result body below so the answers show up under each call, and 'When someone is interested' reads the one named interested.",
     },
   ],
   setupSteps: [

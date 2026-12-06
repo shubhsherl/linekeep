@@ -10,6 +10,7 @@ import { checkFieldValue, fieldsByKey, tidyValue } from "./fields";
 import { getProvider } from "./providers";
 import { storeRecording } from "./recording";
 import { createVoiceRepository, type AgentRow, type CallDetailRow, type CallListRow, type CallRow, type VoiceRepository } from "./repository";
+import { defaultFollowUp, mergeFollowUp, readFollowUp, runFollowUp, type FollowUpInput, type FollowUpOptions } from "./followup";
 import { generateToken, hashToken, openSecrets, sealSecrets } from "./secrets";
 import { sha256Hex } from "./text";
 import { allowLocalVendor, postToVendor, type VendorFailure } from "./url-guard";
@@ -39,6 +40,7 @@ export interface AgentDto {
   config: Record<string, string>;
   secrets: Record<string, SecretState>;
   options: { createCustomers: boolean; storeTranscripts: boolean; storeRecordings: boolean };
+  interestedFollowUp: FollowUpOptions;
   resultUrl: string;
   tokenCreatedAt: string;
   lastResultAt: string | null;
@@ -93,6 +95,7 @@ export async function describeAgent(env: Env, row: AgentRow, origin: string, tok
     config: visible,
     secrets: secretStates,
     options: { createCustomers: row.create_customers === 1, storeTranscripts: row.store_transcripts === 1, storeRecordings: row.store_recordings === 1 },
+    interestedFollowUp: readFollowUp(row.interested_follow_up),
     resultUrl,
     tokenCreatedAt: row.token_created_at,
     lastResultAt: row.last_result_at,
@@ -112,6 +115,7 @@ export interface AgentInput {
   /** A string replaces the secret, null clears it, an absent key keeps it. */
   secrets?: Record<string, string | null>;
   options?: { createCustomers?: boolean; storeTranscripts?: boolean; storeRecordings?: boolean };
+  interestedFollowUp?: FollowUpInput;
 }
 
 /** Applies the submitted fields over the stored ones and checks the result against the provider's schema. */
@@ -158,6 +162,23 @@ async function sealOrFail(env: Env, id: string, secrets: Record<string, string>)
   }
 }
 
+/**
+ * The follow-up options after a change, validated: the listed employees must be active and not managers (`invalid_employee`),
+ * and an enabled follow-up needs at least one. `json` is what to store; an untouched, never-saved option stays null.
+ */
+async function mergeFollowUpInput(
+  env: Env, base: FollowUpOptions, input: FollowUpInput | undefined, stored: string | null,
+): Promise<{ options: FollowUpOptions; json: string | null }> {
+  if (!input) return { options: base, json: stored };
+  const options = mergeFollowUp(base, input);
+  const ids = options.assignEmployeeIds;
+  if (ids.length > 0 && (await createVoiceRepository(env.DB).usableEmployees(ids)).size !== ids.length) {
+    throw new ApiError(400, "invalid_employee", "Choose employees who are active and not managers");
+  }
+  if (options.enabled && ids.length === 0) throw invalid("Choose at least one employee for the follow-up");
+  return { options, json: JSON.stringify(options) };
+}
+
 function changedKeys(before: Record<string, string>, after: Record<string, string>): string[] {
   return [...new Set([...Object.keys(before), ...Object.keys(after)])].filter((key) => before[key] !== after[key]);
 }
@@ -174,7 +195,8 @@ export async function createAgent(env: Env, input: AgentInput & { name: string; 
   const row: AgentRow = {
     id, name, provider: provider.id, enabled: input.enabled === false ? 0 : 1, config: JSON.stringify(config), secrets: await sealOrFail(env, id, secrets),
     create_customers: input.options?.createCustomers === false ? 0 : 1, store_transcripts: input.options?.storeTranscripts ? 1 : 0,
-    store_recordings: input.options?.storeRecordings ? 1 : 0, token_hash: await hashToken(token), token_created_at: stamp,
+    store_recordings: input.options?.storeRecordings ? 1 : 0, interested_follow_up: (await mergeFollowUpInput(env, defaultFollowUp, input.interestedFollowUp, null)).json,
+    token_hash: await hashToken(token), token_created_at: stamp,
     last_result_at: null, archived_at: null, created_at: stamp, updated_at: stamp,
   };
   await createVoiceRepository(env.DB).insertAgent(row);
@@ -191,6 +213,7 @@ export async function updateAgent(env: Env, id: string, input: AgentInput, now =
   // An unreadable blob is replaced only when every secret is supplied again.
   const before = readConfig(row);
   const { config, secrets: nextSecrets } = mergeFields(env, provider, { config: before, secrets: secrets ?? {} }, input, false);
+  const followUp = await mergeFollowUpInput(env, readFollowUp(row.interested_follow_up), input.interestedFollowUp, row.interested_follow_up);
   const fields = [...changedKeys(before, config), ...changedKeys(secrets ?? {}, nextSecrets)];
   const next: AgentRow = {
     ...row,
@@ -201,10 +224,11 @@ export async function updateAgent(env: Env, id: string, input: AgentInput, now =
     create_customers: input.options?.createCustomers === undefined ? row.create_customers : input.options.createCustomers ? 1 : 0,
     store_transcripts: input.options?.storeTranscripts === undefined ? row.store_transcripts : input.options.storeTranscripts ? 1 : 0,
     store_recordings: input.options?.storeRecordings === undefined ? row.store_recordings : input.options.storeRecordings ? 1 : 0,
+    interested_follow_up: followUp.json,
     updated_at: now.toISOString(),
   };
   if (next.name !== row.name) fields.push("name");
-  for (const [key, label] of [["create_customers", "createCustomers"], ["store_transcripts", "storeTranscripts"], ["store_recordings", "storeRecordings"]] as const) {
+  for (const [key, label] of [["create_customers", "createCustomers"], ["store_transcripts", "storeTranscripts"], ["store_recordings", "storeRecordings"], ["interested_follow_up", "interestedFollowUp"]] as const) {
     if (next[key] !== row[key]) fields.push(label);
   }
   await repository.saveAgent(next);
@@ -259,6 +283,8 @@ export interface CallDto {
   recording: { stored: boolean; url: string; mayExpire: boolean } | null;
   errorCode: string | null;
   updatedAt: string;
+  /** What the interested follow-up did, as fixed codes; null while it has not run. */
+  followUp: { status: string; reason: string | null; employee: { id: string; name: string } | null } | null;
 }
 
 function parseExtracted(text: string | null): Record<string, unknown> | null {
@@ -296,6 +322,9 @@ export function callDto(row: CallListRow | CallDetailRow): CallDto {
       ? { stored: true, url: `/v1/admin/voice/calls/${row.id}/recording`, mayExpire: false }
       : row.recording_url ? { stored: false, url: row.recording_url, mayExpire: true } : null,
     errorCode: row.error_code,
+    followUp: row.followup_status && row.followup_status !== "pending"
+      ? { status: row.followup_status, reason: row.followup_reason, employee: row.followup_employee_id && row.followup_employee_name ? { id: row.followup_employee_id, name: row.followup_employee_name } : null }
+      : null,
     updatedAt: row.updated_at,
   };
 }
@@ -306,9 +335,10 @@ function providerAgent(row: AgentRow, secrets: Record<string, string>): Provider
   return { id: row.id, name: row.name, config: readConfig(row), secrets };
 }
 
-const baseCall = (now: string): Pick<CallRow, "created_at" | "updated_at" | "started_at" | "duration_seconds" | "summary" | "outcome" | "language" | "extracted" | "qa_score" | "transcript" | "recording_url" | "recording_key" | "error_code" | "external_call_id"> => ({
+const baseCall = (now: string): Pick<CallRow, "created_at" | "updated_at" | "started_at" | "duration_seconds" | "summary" | "outcome" | "language" | "extracted" | "qa_score" | "transcript" | "recording_url" | "recording_key" | "error_code" | "external_call_id" | "followup_done_at" | "followup_status" | "followup_reason" | "followup_employee_id"> => ({
   created_at: now, updated_at: now, started_at: null, duration_seconds: null, summary: null, outcome: null, language: null, extracted: null,
   qa_score: null, transcript: null, recording_url: null, recording_key: null, error_code: null, external_call_id: null,
+  followup_done_at: null, followup_status: null, followup_reason: null, followup_employee_id: null,
 });
 
 /** Sends the batches to the vendor and marks the calls whose batch it did not accept as failed with a fixed reason. */
@@ -422,9 +452,11 @@ export async function sendTestCall(
 const labelPattern = /^[A-Za-z][A-Za-z _-]{0,39}$/;
 
 export async function ingestResults(
-  env: Env, source: ActivitySource, agent: AgentRow, results: NormalizedVoiceResult[], after: (work: Promise<unknown>) => Promise<void>,
+  env: Env, source: ActivitySource, agent: AgentRow, results: NormalizedVoiceResult[],
+  deps: { after: (work: Promise<unknown>) => Promise<void>; /** WhatsApp is switched on in Config. */ whatsapp: boolean },
   now = new Date(),
 ): Promise<{ accepted: number; duplicate: number }> {
+  const after = deps.after;
   const repository = createVoiceRepository(env.DB);
   const customers = createCustomerRepository(env.DB);
   const events: ActivityEvent[] = [];
@@ -475,6 +507,7 @@ export async function ingestResults(
       });
     }
     if (agent.store_recordings === 1 && saved.recording_url && !saved.recording_key) await after(storeRecording(env, saved.id, saved.recording_url));
+    await runFollowUp(env, repository, agent, saved, { whatsapp: deps.whatsapp, after, events, now });
   }
   await repository.touchResult(agent.id, stamp);
   await recordActivityBatch(source, events);

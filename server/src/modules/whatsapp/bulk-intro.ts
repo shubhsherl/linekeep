@@ -19,7 +19,7 @@ import {
 export const INTRO_CONCURRENCY = 3;
 
 /** A template variable: a field of the new customer or its handler, or one fixed text for every row. */
-const introParam = z.union([
+export const introParam = z.union([
   z.strictObject({ source: z.enum(["customer_name", "handler_name", "handler_phone"]) }),
   z.strictObject({ value: z.string().trim().min(1).max(1024).regex(/^[^\n\r\t]*$/) }),
 ]);

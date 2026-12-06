@@ -78,6 +78,7 @@ export const activityCatalog = {
     token_rotated: [],
     call_requested: ["agent", "requested", "queued", "skipped", "failed", "test"],
     call_completed: ["agent", "status", "outcome"],
+    followup: ["agent", "assigned", "template", "reason"],
   },
 } as const satisfies Record<ActivityCategory, Record<string, readonly string[]>>;
 

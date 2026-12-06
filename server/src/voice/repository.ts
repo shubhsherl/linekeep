@@ -10,6 +10,8 @@ export interface AgentRow {
   create_customers: number;
   store_transcripts: number;
   store_recordings: number;
+  /** JSON of the follow-up options; null means the defaults (off). */
+  interested_follow_up: string | null;
   token_hash: string;
   token_created_at: string;
   last_result_at: string | null;
@@ -40,13 +42,18 @@ export interface CallRow {
   recording_url: string | null;
   recording_key: string | null;
   error_code: string | null;
+  /** Set once, by a guarded update, when the interested follow-up ran for this call; never written by `saveCall`. */
+  followup_done_at: string | null;
+  followup_status: string | null;
+  followup_reason: string | null;
+  followup_employee_id: string | null;
   created_at: string;
   updated_at: string;
 }
 
 /** A call row for the lists: the transcript itself is left out, and the names of the agent and the customer are joined in. */
-export type CallListRow = Omit<CallRow, "transcript"> & { has_transcript: number; agent_name: string; customer_name: string | null };
-export type CallDetailRow = CallRow & { agent_name: string; customer_name: string | null };
+export type CallListRow = Omit<CallRow, "transcript"> & { has_transcript: number; agent_name: string; customer_name: string | null; followup_employee_name: string | null };
+export type CallDetailRow = CallRow & { agent_name: string; customer_name: string | null; followup_employee_name: string | null };
 
 export interface CallCursor { at: string; id: string }
 
@@ -63,8 +70,13 @@ export interface CallFilter {
 const listColumns = `c.id, c.agent_id, c.customer_id, c.direction, c.phone, c.request_id, c.external_call_id, c.status, c.requested_by,
   c.requested_at, c.started_at, c.duration_seconds, c.summary, c.outcome, c.language, c.extracted, c.qa_score,
   c.transcript IS NOT NULL AS has_transcript, c.recording_url, c.recording_key, c.error_code, c.created_at, c.updated_at,
+  c.followup_done_at, c.followup_status, c.followup_reason, c.followup_employee_id, fe.name AS followup_employee_name,
   a.name AS agent_name, cu.name AS customer_name`;
-const from = "FROM voice_calls c JOIN voice_agents a ON a.id = c.agent_id LEFT JOIN customers cu ON cu.id = c.customer_id";
+const from = `FROM voice_calls c JOIN voice_agents a ON a.id = c.agent_id LEFT JOIN customers cu ON cu.id = c.customer_id
+  LEFT JOIN employees fe ON fe.id = c.followup_employee_id`;
+
+/** Where an agent's round-robin position is kept: the id of the employee assigned last. */
+export const cursorKey = (agentId: string) => `voice.rr.${agentId}`;
 
 const callColumns = ["id", "agent_id", "customer_id", "direction", "phone", "request_id", "external_call_id", "status", "requested_by", "requested_at",
   "started_at", "duration_seconds", "summary", "outcome", "language", "extracted", "qa_score", "transcript", "recording_url", "recording_key",
@@ -88,16 +100,16 @@ export function createVoiceRepository(db: D1Database) {
     async insertAgent(row: AgentRow): Promise<void> {
       await db.prepare(
         `INSERT INTO voice_agents (id, name, provider, enabled, config, secrets, create_customers, store_transcripts, store_recordings,
-          token_hash, token_created_at, last_result_at, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          interested_follow_up, token_hash, token_created_at, last_result_at, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       ).bind(row.id, row.name, row.provider, row.enabled, row.config, row.secrets, row.create_customers, row.store_transcripts, row.store_recordings,
-        row.token_hash, row.token_created_at, row.last_result_at, row.archived_at, row.created_at, row.updated_at).run();
+        row.interested_follow_up, row.token_hash, row.token_created_at, row.last_result_at, row.archived_at, row.created_at, row.updated_at).run();
     },
     async saveAgent(row: AgentRow): Promise<void> {
       await db.prepare(
         `UPDATE voice_agents SET name = ?, enabled = ?, config = ?, secrets = ?, create_customers = ?, store_transcripts = ?, store_recordings = ?,
-          token_hash = ?, token_created_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`,
+          interested_follow_up = ?, token_hash = ?, token_created_at = ?, updated_at = ? WHERE id = ? AND archived_at IS NULL`,
       ).bind(row.name, row.enabled, row.config, row.secrets, row.create_customers, row.store_transcripts, row.store_recordings,
-        row.token_hash, row.token_created_at, row.updated_at, row.id).run();
+        row.interested_follow_up, row.token_hash, row.token_created_at, row.updated_at, row.id).run();
     },
     async countCalls(agentId: string): Promise<number> {
       return (await db.prepare("SELECT COUNT(*) AS n FROM voice_calls WHERE agent_id = ?").bind(agentId).first<{ n: number }>())?.n ?? 0;
@@ -106,13 +118,18 @@ export function createVoiceRepository(db: D1Database) {
       await db.batch([
         db.prepare("DELETE FROM voice_rate_counters WHERE agent_id = ?").bind(id),
         db.prepare("DELETE FROM voice_agents WHERE id = ? AND NOT EXISTS (SELECT 1 FROM voice_calls WHERE agent_id = ?)").bind(id, id),
+        // Its round-robin cursor goes with it (only if the agent really went).
+        db.prepare("DELETE FROM app_settings WHERE key = ? AND NOT EXISTS (SELECT 1 FROM voice_agents WHERE id = ?)").bind(cursorKey(id), id),
       ]);
     },
     /** Keeps the call history: the agent is hidden, disabled, and its secrets and token are gone. */
     async archiveAgent(id: string, deadTokenHash: string, now: string): Promise<void> {
-      await db.prepare(
-        `UPDATE voice_agents SET archived_at = ?1, enabled = 0, secrets = NULL, config = '{}', token_hash = ?2, updated_at = ?1 WHERE id = ?3`,
-      ).bind(now, deadTokenHash, id).run();
+      await db.batch([
+        db.prepare(
+          `UPDATE voice_agents SET archived_at = ?1, enabled = 0, secrets = NULL, config = '{}', interested_follow_up = NULL, token_hash = ?2, updated_at = ?1 WHERE id = ?3`,
+        ).bind(now, deadTokenHash, id),
+        db.prepare("DELETE FROM app_settings WHERE key = ?").bind(cursorKey(id)),
+      ]);
     },
     async touchResult(id: string, now: string): Promise<void> {
       await db.prepare("UPDATE voice_agents SET last_result_at = ? WHERE id = ?").bind(now, id).run();
@@ -216,6 +233,76 @@ export function createVoiceRepository(db: D1Database) {
       const page = more ? rows.results.slice(0, input.limit) : rows.results;
       const last = page.at(-1);
       return { items: page, nextCursor: more && last ? { at: last.requested_at, id: last.id } : null };
+    },
+
+    // ---- interested follow-up ----
+    /** True for the one caller that gets to run the follow-up of this call. The guard is the `followup_done_at IS NULL` condition. */
+    async claimFollowUp(callId: string, now: string): Promise<boolean> {
+      const result = await db.prepare("UPDATE voice_calls SET followup_done_at = ?, followup_status = 'pending' WHERE id = ? AND followup_done_at IS NULL").bind(now, callId).run();
+      return result.meta.changes > 0;
+    },
+    async finishFollowUp(callId: string, status: string, reason: string | null, employeeId: string | null): Promise<void> {
+      await db.prepare("UPDATE voice_calls SET followup_status = ?, followup_reason = ?, followup_employee_id = ? WHERE id = ?").bind(status, reason, employeeId, callId).run();
+    },
+    /** The customer's longest-standing active handler who is not a manager. */
+    activeHandler(customerId: string): Promise<{ id: string; name: string } | null> {
+      return db.prepare(
+        `SELECT e.id, e.name FROM customer_employees ce JOIN employees e ON e.id = ce.employee_id
+          WHERE ce.customer_id = ? AND e.active = 1 AND e.role <> 'manager' ORDER BY ce.assigned_at, e.id LIMIT 1`,
+      ).bind(customerId).first<{ id: string; name: string }>();
+    },
+    /** The listed employees who can take a customer now: active, and not managers. */
+    async usableEmployees(ids: string[]): Promise<Map<string, { id: string; name: string; phone: string }>> {
+      const found = new Map<string, { id: string; name: string; phone: string }>();
+      if (ids.length === 0) return found;
+      const rows = await db.prepare(
+        `SELECT id, name, phone_number FROM employees WHERE active = 1 AND role = 'employee' AND id IN (${ids.map(() => "?").join(", ")})`,
+      ).bind(...ids).all<{ id: string; name: string; phone_number: string | null }>();
+      for (const row of rows.results) found.set(row.id, { id: row.id, name: row.name, phone: row.phone_number ?? "" });
+      return found;
+    },
+    async roundRobinCursor(agentId: string): Promise<string | null> {
+      return (await db.prepare("SELECT value FROM app_settings WHERE key = ?").bind(cursorKey(agentId)).first<{ value: string }>())?.value ?? null;
+    },
+    /**
+     * Adds `employeeId` as a handler (existing handlers stay) and moves the agent's cursor to them in one batch. Every statement only
+     * acts while the cursor is still `expected`, so two results racing for the same turn cannot both take it; false means it lost.
+     */
+    async assignRoundRobin(agentId: string, customerId: string, employeeId: string, expected: string | null, now: string): Promise<boolean> {
+      const key = cursorKey(agentId);
+      const stillExpected = "(SELECT value FROM app_settings WHERE key = ?1) IS ?2";
+      const [assigned] = await db.batch([
+        db.prepare(
+          `INSERT INTO customer_employees (customer_id, employee_id, assigned_at)
+            SELECT ?3, e.id, ?4 FROM employees e WHERE e.id = ?5 AND e.active = 1 AND e.role = 'employee' AND ${stillExpected}
+            ON CONFLICT(customer_id, employee_id) DO NOTHING`,
+        ).bind(key, expected, customerId, now, employeeId),
+        db.prepare(`UPDATE customers SET updated_at = ?3 WHERE id = ?4 AND ${stillExpected}`).bind(key, expected, now, customerId),
+        db.prepare(
+          `INSERT INTO app_settings (key, value, encrypted, updated_at) SELECT ?1, ?3, 0, ?4 WHERE ${stillExpected}
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+        ).bind(key, expected, employeeId, now),
+      ]);
+      return assigned.meta.changes > 0;
+    },
+    /** Whether a template message (not failed) went to the customer since `since`. */
+    async hasRecentTemplate(customerId: string, since: string): Promise<boolean> {
+      return (await db.prepare(
+        "SELECT 1 AS found FROM whatsapp_messages WHERE customer_id = ? AND direction = 'out' AND message_type = 'template' AND status <> 'failed' AND sent_at >= ? LIMIT 1",
+      ).bind(customerId, since).first()) !== null;
+    },
+    /** Fills a blank district and/or state of the customer; values already there are never replaced. Returns the fields it set. */
+    async fillLocation(customerId: string, district: string | null, state: string | null, now: string): Promise<("district" | "state")[]> {
+      const current = await db.prepare("SELECT district, state FROM customers WHERE id = ? AND archived_at IS NULL").bind(customerId).first<{ district: string | null; state: string | null }>();
+      if (!current) return [];
+      const fields: ("district" | "state")[] = [];
+      if (district && !current.district) fields.push("district");
+      if (state && !current.state) fields.push("state");
+      if (fields.length === 0) return [];
+      await db.prepare(
+        "UPDATE customers SET district = COALESCE(district, ?1), state = COALESCE(state, ?2), updated_at = ?3 WHERE id = ?4",
+      ).bind(fields.includes("district") ? district : null, fields.includes("state") ? state : null, now, customerId).run();
+      return fields;
     },
   };
 }

@@ -7436,7 +7436,7 @@ export const clientJavaScript = String.raw`(() => {
       case 'device/app_version_changed': return ['updated the app' + (actText(d.from) && actText(d.to) ? ' from ' + d.from + ' to ' + d.to : '')];
       case 'customer/created': { const how = actLookup(ACT_SOURCES, d.source); return ['added customer ', target(), how ? ' (' + how + ')' : '']; }
       case 'customer/updated': return ['edited details of ', target(), fieldNote];
-      case 'customer/assigned': return ['assigned ', target(), ' to ' + (names.length ? names.join(', ') : 'an employee') + (d.auto === true ? ' automatically (default handler)' : '')];
+      case 'customer/assigned': return ['assigned ', target(), ' to ' + (names.length ? names.join(', ') : 'an employee') + (d.auto === true ? ' automatically (' + (d.source === 'ai_call' ? 'AI call' : 'default handler') + ')' : '')];
       case 'customer/unassigned': return ['unassigned ', target(), ' from ' + (names.length ? names.join(', ') : 'an employee')];
       case 'customer/archived': return ['archived customer ', target()];
       case 'customer/customers_handed_over': {
@@ -7499,6 +7499,7 @@ export const clientJavaScript = String.raw`(() => {
         return ['asked ' + agent + ' to call ' + actUnit(count, 'customer', 'customers') + ' (' + actNum(d.queued) + ' sent' + (actNum(d.skipped) ? ', ' + d.skipped + ' skipped' : '') + (actNum(d.failed) ? ', ' + d.failed + ' failed' : '') + ')'];
       }
       case 'voice/call_completed': return ['AI call ' + (actLookup(VOICE_STATUS, d.status) || 'ended').toLowerCase() + (actText(d.agent) ? ' (' + d.agent + ')' : '')].concat(withCustomer);
+      case 'voice/followup': return ['AI call follow-up' + (actText(d.agent) ? ' (' + d.agent + ')' : '') + ': ' + (d.assigned === true ? 'assigned an employee' + (d.template === true ? ' and sent the intro message' : ', intro message not sent') : 'nobody assigned (' + actHuman(actText(d.reason) || 'skipped').toLowerCase() + ')')].concat(withCustomer);
       default: return [actText(item.action).replace(/_/g, ' ')];
     }
   }

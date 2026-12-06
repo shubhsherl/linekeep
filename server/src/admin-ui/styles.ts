@@ -822,4 +822,7 @@ dialog.cfg-dialog { width: min(640px, calc(100% - 28px)); }
 .cfg-rotate-confirm[hidden] { display: none; }
 .drawer-calls-section .ai-calls { margin-top: 4px; }
 .drawer-calls-section .ai-call-duration { margin-left: 0; }
+.ai-call-followup { margin: 0; }
+.cfg-followup-template { display: grid; gap: 8px; margin: 8px 0; }
+#voice-followup-panel .choice-list { max-height: 220px; overflow: auto; }
 `;

@@ -18,6 +18,7 @@ import {
   RESULT_RATE_PER_MINUTE, rotateToken, sendTestCall, updateAgent,
 } from "../../voice/service";
 import { cleanText } from "../../voice/text";
+import { followUpInput } from "../../voice/followup";
 import { callStatuses, type NormalizedVoiceResult } from "../../voice/types";
 import { serveStoredFile } from "../whatsapp/media";
 
@@ -34,6 +35,7 @@ const agentCreate = z.strictObject({
   config: fieldValues.optional(),
   secrets: z.record(z.string().min(1).max(60), z.string().max(8000)).optional(),
   options: options.optional(),
+  interestedFollowUp: followUpInput.optional(),
 });
 const agentUpdate = z.strictObject({
   name: z.string().trim().min(1).max(80).optional(),
@@ -41,6 +43,7 @@ const agentUpdate = z.strictObject({
   config: fieldValues.optional(),
   secrets: secretValues.optional(),
   options: options.optional(),
+  interestedFollowUp: followUpInput.optional(),
 }).refine((value) => Object.values(value).some((entry) => entry !== undefined));
 const callsCreate = z.strictObject({
   agentId,
@@ -266,7 +269,9 @@ export function createVoiceWebhookRoutes() {
       if (!parsed.ok) throw new ApiError(400, "INVALID_REQUEST", `${prefix}${parsed.field} ${parsed.reason}`);
       results.push(parsed.result);
     }
-    const outcome = await ingestResults(context.env, context, row, results, (work) => defer(context, work));
+    const outcome = await ingestResults(context.env, context, row, results, {
+      after: (work) => defer(context, work), whatsapp: context.get("features")?.whatsapp === true,
+    });
     return context.json({ requestId: context.get("requestId"), ...outcome });
   });
   return routes;
