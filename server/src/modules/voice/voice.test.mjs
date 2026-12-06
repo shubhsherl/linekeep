@@ -761,3 +761,84 @@ test("a stored secret that cannot be decrypted is reported, not exposed, and blo
   const refused = await f.admin("POST", "/v1/admin/voice/agents", { name: "N", provider: "tuning_voice", secrets: { webhookUrl: HOOK_URL } }, { TOKEN_HASH_SECRET: "short" });
   assert.equal(refused.status, 503);
 });
+
+test("language: one allow-list for the API and the dashboard, shown in the Tuning sample and steps", async (t) => {
+  const f = await fixture(t);
+  const body = await (await f.admin("GET", "/v1/admin/voice/providers")).json();
+  assert.deepEqual(body.languages, [
+    { code: "en", name: "English" }, { code: "hi", name: "Hindi" }, { code: "mr", name: "Marathi" }, { code: "ta", name: "Tamil" },
+    { code: "te", name: "Telugu" }, { code: "kn", name: "Kannada" }, { code: "bn", name: "Bengali" },
+  ]);
+  const tuning = body.providers.find((provider) => provider.id === "tuning_voice");
+  assert.ok(tuning.setupSteps.some((step) => step.includes("From a variable: {{row.language}}")));
+  const created = await f.tuning();
+  const lead = JSON.parse(created.agent.setup.find((block) => block.id === "lead").value);
+  assert.equal(lead.language, "Hindi");
+  assert.match(created.agent.setup.find((block) => block.id === "lead").help, /optional/);
+});
+
+test("language: validated, normalised, stored, and sent to Tuning only when set", async (t) => {
+  const f = await fixture(t);
+  const { agent } = await f.tuning();
+  const people = [];
+  for (let index = 0; index < 8; index++) people.push(await f.customer(`Person ${index}`, `987650020${index}`));
+  const call = (customer, language) => f.admin("POST", "/v1/admin/voice/calls", { agentId: agent.id, customerIds: [customer.id], ...(language === undefined ? {} : { language }) });
+  // Unknown values are refused and nothing is sent or stored.
+  for (const bad of ["Gujarati", "gu", "hi-IN", "klingon", "Hindi Hindi"]) {
+    const refused = await call(people[0], bad);
+    assert.equal(refused.status, 400, bad);
+    assert.equal((await refused.json()).error.code, "invalid_language");
+  }
+  assert.equal(f.state.calls.length, 0);
+  assert.equal((await f.calls()).length, 0);
+  // Absent, empty, null and blank mean the vendor default: no language key at all.
+  for (const [index, value] of [undefined, "", null, "   "].entries()) {
+    assert.equal((await (await call(people[index], value)).json()).results[0].status, "queued");
+    assert.ok(!("language" in f.state.calls.at(-1).body), String(value));
+  }
+  assert.ok((await f.calls()).every((row) => row.requested_language === null));
+  // A code or the English name, in any case, becomes the short code in the database and the English name in the lead.
+  for (const [index, [given, code, name]] of [["hi", "hi", "Hindi"], ["MARATHI", "mr", "Marathi"], ["Te", "te", "Telugu"], [" bengali ", "bn", "Bengali"]].entries()) {
+    const customer = people[4 + index];
+    const result = await (await call(customer, given)).json();
+    assert.equal(result.results[0].status, "queued");
+    const sent = f.state.calls.at(-1).body;
+    assert.equal(sent.language, name);
+    const row = await f.DB.prepare("SELECT requested_language FROM voice_calls WHERE customer_id = ?").bind(customer.id).first();
+    assert.equal(row.requested_language, code);
+    const listed = (await (await f.admin("GET", `/v1/admin/customers/${customer.id}/voice-calls`)).json()).items[0];
+    assert.equal(listed.requestedLanguage, code);
+  }
+  // The same language applies to every customer of a batch, in the one array request.
+  const batchA = await f.customer("Batch A", "9876500301");
+  const batchB = await f.customer("Batch B", "9876500302");
+  const before = f.state.calls.length;
+  await f.admin("POST", "/v1/admin/voice/calls", { agentId: agent.id, customerIds: [batchA.id, batchB.id], language: "Tamil" });
+  assert.equal(f.state.calls.length, before + 1);
+  assert.deepEqual(f.state.calls.at(-1).body.map((lead) => lead.language), ["Tamil", "Tamil"]);
+  // The key and value in the lead are exactly {"language": "<English name>"} and nothing else is added.
+  assert.deepEqual(Object.keys(f.state.calls.at(-1).body[0]).sort(), ["language", "linekeep_request_id", "name", "phone", "source"]);
+  // Test calls carry no language.
+  const test = await f.admin("POST", `/v1/admin/voice/agents/${agent.id}/test`, { phone: PHONE });
+  assert.equal(test.status, 200);
+  assert.ok(!("language" in f.state.calls.at(-1).body));
+});
+
+test("language: the generic provider gets {{language}} and {{language.code}}, empty when absent", async (t) => {
+  const f = await fixture(t);
+  const { agent } = await f.generic({ config: {
+    bodyTemplate: '{"ref":"{{request.id}}","lang":"{{language}}","code":"{{language.code}}"}',
+    mapExternalCallId: "id",
+  } });
+  const withLanguage = await f.customer("With", "9876500401");
+  const without = await f.customer("Without", "9876500402");
+  await f.admin("POST", "/v1/admin/voice/calls", { agentId: agent.id, customerIds: [withLanguage.id], language: "telugu" });
+  assert.deepEqual([f.state.calls.at(-1).body.lang, f.state.calls.at(-1).body.code], ["Telugu", "te"]);
+  await f.admin("POST", "/v1/admin/voice/calls", { agentId: agent.id, customerIds: [without.id] });
+  assert.deepEqual([f.state.calls.at(-1).body.lang, f.state.calls.at(-1).body.code], ["", ""]);
+  const refused = await f.admin("POST", "/v1/admin/voice/agents", { name: "Typo", provider: "generic_webhook", secrets: { url: GENERIC_URL },
+    config: { bodyTemplate: '{"l":"{{languages}}"}', mapExternalCallId: "id" } });
+  assert.equal(refused.status, 400);
+  const guide = (await (await f.admin("GET", "/v1/admin/voice/providers")).json()).providers.find((provider) => provider.id === "generic_webhook");
+  assert.match(guide.fields.find((field) => field.key === "bodyTemplate").help, /\{\{language\}\}/);
+});

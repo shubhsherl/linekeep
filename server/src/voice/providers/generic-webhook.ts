@@ -48,6 +48,8 @@ function itemValues(item: DispatchItem): Partial<Record<BodyPlaceholder, string>
     "handler.name": item.handler?.name ?? "",
     "handler.phone": item.handler?.phone ?? "",
     note: item.note ?? "",
+    language: item.language?.name ?? "",
+    "language.code": item.language?.code ?? "",
   };
 }
 
@@ -153,7 +155,7 @@ export const genericWebhook: VoiceProvider = {
       ? JSON.stringify(renderTemplate(template.value, itemValues({
         requestId: "vrq_00000000-0000-4000-8000-000000000000",
         customer: { id: "cus_example", name: "Asha Example", phone: "+919000000000" },
-        handler: { name: "Ravi Handler", phone: "+919000000001" }, note: "Optional note typed by the admin",
+        handler: { name: "Ravi Handler", phone: "+919000000001" }, note: "Optional note typed by the admin", language: { code: "hi", name: "Hindi" },
       })), null, 2)
       : "";
     return [

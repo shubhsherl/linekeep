@@ -656,6 +656,7 @@ export const adminHtml = `<!doctype html>
     <p id="aicall-who" class="delete-name"></p>
     <form id="aicall-form"><fieldset>
       <label>Voice agent<select id="aicall-agent" required></select></label>
+      <label>Language (optional)<select id="aicall-language"></select></label>
       <label>Note for the agent (optional)<textarea id="aicall-note" rows="3" maxlength="500"></textarea></label>
       <p class="notice">A real phone call will be placed to this customer and may cost money. The vendor records the call. You are responsible for the customer’s consent and for Do Not Disturb rules. The name, number and your note are sent to the vendor.</p>
       <p id="aicall-status" role="status" aria-live="polite"></p><p id="aicall-error" class="error-text" role="alert" hidden></p>

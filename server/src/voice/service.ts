@@ -11,6 +11,7 @@ import { getProvider } from "./providers";
 import { storeRecording } from "./recording";
 import { createVoiceRepository, type AgentRow, type CallDetailRow, type CallListRow, type CallRow, type VoiceRepository } from "./repository";
 import { defaultFollowUp, mergeFollowUp, readFollowUp, runFollowUp, type FollowUpInput, type FollowUpOptions } from "./followup";
+import type { VoiceLanguage } from "./languages";
 import { generateToken, hashToken, openSecrets, sealSecrets } from "./secrets";
 import { sha256Hex } from "./text";
 import { allowLocalVendor, postToVendor, type VendorFailure } from "./url-guard";
@@ -282,6 +283,8 @@ export interface CallDto {
   hasTranscript: boolean;
   recording: { stored: boolean; url: string; mayExpire: boolean } | null;
   errorCode: string | null;
+  /** Short code of the language the call was asked to start in; null means the vendor's default. */
+  requestedLanguage: string | null;
   updatedAt: string;
   /** What the interested follow-up did, as fixed codes; null while it has not run. */
   followUp: { status: string; reason: string | null; employee: { id: string; name: string } | null } | null;
@@ -322,6 +325,7 @@ export function callDto(row: CallListRow | CallDetailRow): CallDto {
       ? { stored: true, url: `/v1/admin/voice/calls/${row.id}/recording`, mayExpire: false }
       : row.recording_url ? { stored: false, url: row.recording_url, mayExpire: true } : null,
     errorCode: row.error_code,
+    requestedLanguage: row.requested_language,
     followUp: row.followup_status && row.followup_status !== "pending"
       ? { status: row.followup_status, reason: row.followup_reason, employee: row.followup_employee_id && row.followup_employee_name ? { id: row.followup_employee_id, name: row.followup_employee_name } : null }
       : null,
@@ -335,9 +339,9 @@ function providerAgent(row: AgentRow, secrets: Record<string, string>): Provider
   return { id: row.id, name: row.name, config: readConfig(row), secrets };
 }
 
-const baseCall = (now: string): Pick<CallRow, "created_at" | "updated_at" | "started_at" | "duration_seconds" | "summary" | "outcome" | "language" | "extracted" | "qa_score" | "transcript" | "recording_url" | "recording_key" | "error_code" | "external_call_id" | "followup_done_at" | "followup_status" | "followup_reason" | "followup_employee_id"> => ({
+const baseCall = (now: string): Pick<CallRow, "created_at" | "updated_at" | "started_at" | "duration_seconds" | "summary" | "outcome" | "language" | "extracted" | "qa_score" | "transcript" | "recording_url" | "recording_key" | "error_code" | "requested_language" | "external_call_id" | "followup_done_at" | "followup_status" | "followup_reason" | "followup_employee_id"> => ({
   created_at: now, updated_at: now, started_at: null, duration_seconds: null, summary: null, outcome: null, language: null, extracted: null,
-  qa_score: null, transcript: null, recording_url: null, recording_key: null, error_code: null, external_call_id: null,
+  qa_score: null, transcript: null, recording_url: null, recording_key: null, error_code: null, requested_language: null, external_call_id: null,
   followup_done_at: null, followup_status: null, followup_reason: null, followup_employee_id: null,
 });
 
@@ -378,7 +382,7 @@ async function loadCallableAgent(env: Env, agentId: string): Promise<{ row: Agen
 
 export async function requestCalls(
   env: Env, source: ActivitySource,
-  input: { agentId: string; customerIds: string[]; note: string | null; requestedBy: string },
+  input: { agentId: string; customerIds: string[]; note: string | null; language: VoiceLanguage | null; requestedBy: string },
   now = new Date(),
 ): Promise<{ agent: { id: string; name: string }; results: CallRequestResult[] }> {
   const { row, provider } = await loadCallableAgent(env, input.agentId);
@@ -401,9 +405,10 @@ export async function requestCalls(
     await repository.insertCalls(eligible.map(({ customer, requestId }) => ({
       ...baseCall(stamp), id: `vcl_${crypto.randomUUID()}`, agent_id: row.id, customer_id: customer.id, direction: "placed" as const,
       phone: normalizePhone(customer.phone)!.phone, request_id: requestId, status: "queued" as const, requested_by: input.requestedBy, requested_at: stamp,
+      requested_language: input.language?.code ?? null,
     })));
     const handlers = provider.usesHandlers?.(providerAgent(row, {})) ? await repository.handlersFor(eligible.map((entry) => entry.customer.id)) : new Map();
-    const items: DispatchItem[] = eligible.map(({ customer, requestId }) => ({ requestId, customer, handler: handlers.get(customer.id) ?? null, note: input.note }));
+    const items: DispatchItem[] = eligible.map(({ customer, requestId }) => ({ requestId, customer, handler: handlers.get(customer.id) ?? null, note: input.note, language: input.language }));
     const failures = await dispatch(env, repository, row, provider, items, false);
     for (const { customer, requestId } of eligible) {
       const failure = failures.get(requestId);
@@ -437,7 +442,7 @@ export async function sendTestCall(
     status: "queued", requested_by: `test:${input.requestedBy}`, requested_at: stamp,
   });
   const failures = await dispatch(env, repository, row, provider,
-    [{ requestId, customer: { id: "cus_linekeep_test", name: "Linekeep test", phone: phone.phone }, handler: { name: "Linekeep test", phone: "" }, note: "Linekeep test call" }], true);
+    [{ requestId, customer: { id: "cus_linekeep_test", name: "Linekeep test", phone: phone.phone }, handler: { name: "Linekeep test", phone: "" }, note: "Linekeep test call", language: null }], true);
   const failure = failures.get(requestId);
   await recordActivity(source, {
     actor: { type: "admin", id: input.requestedBy, name: input.requestedBy === "local" ? "Local admin" : input.requestedBy }, channel: "admin", category: "voice", action: "call_requested",

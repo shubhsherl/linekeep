@@ -22,6 +22,8 @@ function leadFor(item: DispatchItem, options: DispatchOptions): Record<string, u
     phone: item.customer.phone,
     name: item.customer.name,
     ...(item.note ? { note: item.note } : {}),
+    // Tuning reads the language by its English name; the key is left out when no language was chosen.
+    ...(item.language ? { language: item.language.name } : {}),
     source: "linekeep",
     ...(options.test ? { linekeep_test: true } : {}),
   };
@@ -32,6 +34,7 @@ const sampleLead = (): DispatchItem => ({
   customer: { id: "cus_example", name: "Asha Example", phone: "+919000000000" },
   handler: null,
   note: "Optional note typed by the admin",
+  language: { code: "hi", name: "Hindi" },
 });
 
 function resultBody(config: Record<string, string>): string {
@@ -75,7 +78,7 @@ export const tuningVoice: VoiceProvider = {
   ],
   setupSteps: [
     "In Tuning Voice, open Flows and create a flow. Add a Webhook intake tile, paste the lead sample shown below, and map Phone to phone and Name to name.",
-    "Add an AI agent call step after it, with Number to call set to {{contact.phone}}. Optionally add AI extraction, Summary & disposition and QA steps.",
+    "Add an AI agent call step after it, with Number to call set to {{contact.phone}}. On that step set Language to From a variable: {{row.language}} (a call with no language chosen uses the script's default). Optionally add AI extraction, Summary & disposition and QA steps.",
     "After the last step add an HTTP API step: Method POST, URL the Result URL below, one header with the Header line below, and the Body (JSON) below.",
     "Copy the tile's Webhook intake URL into the field on this form, save, and switch the flow to Live.",
     "Use Send test call with your own number to check the whole loop before calling customers.",
@@ -130,7 +133,7 @@ export const tuningVoice: VoiceProvider = {
     return [
       { id: "lead", label: "Lead JSON Linekeep sends (paste as the sample on the Webhook intake tile)", multiline: true,
         value: JSON.stringify(leadFor(sampleLead(), { test: false, batchKey: "" }), null, 2),
-        help: "Map Phone to phone and Name to name. Everything else is available as {{row.<field>}}, for example {{row.note}}. When several customers are called at once the same objects are sent as one array." },
+        help: "Map Phone to phone and Name to name. Everything else is available as {{row.<field>}}, for example {{row.note}}. language is optional: it is only sent when a language is chosen for the call and may be left out per call; the key must be in this sample so the tile reads it as {{row.language}}. When several customers are called at once the same objects are sent as one array." },
       { id: "resultUrl", label: "Result URL (HTTP API step, URL)", value: context.resultUrl },
       { id: "header", label: "Header line (HTTP API step, Headers)", value: context.headerLine,
         help: "Linekeep also accepts the token in an X-Linekeep-Token header. The token is shown once, when the agent is created or its token is regenerated." },

@@ -23,7 +23,7 @@ export const voiceClientJavaScript = String.raw`
     not_configured: 'The agent is not fully configured, or its saved secrets cannot be read. Open it under Config > Voice agents and save the fields again.'
   };
   const VOICE_PROBLEMS = { provider_unavailable: 'Its provider is no longer available', secrets_unreadable: 'Saved secrets cannot be read; enter them again', not_configured: 'Setup is incomplete' };
-  var voiceState = { providers: null, encryptionReady: true, agents: [], loaded: false, view: 'list', editing: null, providerId: '', reveal: null, loadError: '' };
+  var voiceState = { providers: null, languages: [], encryptionReady: true, agents: [], loaded: false, view: 'list', editing: null, providerId: '', reveal: null, loadError: '' };
 
   function voiceReason(code) { return VOICE_REASONS[code] || 'The request could not be sent.'; }
   function voiceReadyAgents() { return voiceState.agents.filter((agent) => agent.enabled && agent.problems.length === 0); }
@@ -32,7 +32,7 @@ export const voiceClientJavaScript = String.raw`
     if (!features.customers) return;
     try {
       const [providers, agents] = await Promise.all([voiceState.providers ? null : api('/voice/providers'), api('/voice/agents')]);
-      if (providers) { voiceState.providers = Array.isArray(providers.providers) ? providers.providers : []; voiceState.encryptionReady = providers.encryptionReady !== false; }
+      if (providers) { voiceState.providers = Array.isArray(providers.providers) ? providers.providers : []; voiceState.languages = Array.isArray(providers.languages) ? providers.languages : []; voiceState.encryptionReady = providers.encryptionReady !== false; }
       voiceState.agents = Array.isArray(agents.items) ? agents.items : [];
       voiceState.loaded = true;
       voiceState.loadError = '';
@@ -499,6 +499,7 @@ export const voiceClientJavaScript = String.raw`
     if (call.requestedBy) add('Requested by', call.requestedBy);
     if (call.qaScore !== null && call.qaScore !== undefined) add('QA score', String(call.qaScore) + ' / 100');
     add('Language', call.language || '');
+    if (call.requestedLanguage) add('Asked to start in', (voiceState.languages.find((language) => language.code === call.requestedLanguage) || { name: call.requestedLanguage }).name);
     const answers = call.extracted && typeof call.extracted === 'object' ? Object.entries(call.extracted) : [];
     for (const [key, value] of answers) add(key, value === null ? 'Not said' : typeof value === 'boolean' ? (value ? 'Yes' : 'No') : String(value));
     return list;
@@ -558,6 +559,7 @@ export const voiceClientJavaScript = String.raw`
     head.append(element('span', call.direction === 'received' ? 'Received' : 'Placed', 'ai-call-direction'));
     head.append(element('span', VOICE_STATUS[call.status] || 'Other', 'badge ai-' + call.status));
     if (call.isTest && !options.showCustomer) head.append(element('span', 'Test call', 'badge'));
+    if (call.requestedLanguage) head.append(element('span', 'Language: ' + (voiceState.languages.find((language) => language.code === call.requestedLanguage) || { name: call.requestedLanguage }).name, 'ai-call-direction'));
     if (call.outcome) head.append(element('span', call.outcome, 'ai-call-outcome'));
     if (typeof call.durationSeconds === 'number') head.append(element('span', durationText(call.durationSeconds), 'ai-call-duration'));
     item.append(head);
@@ -666,6 +668,9 @@ export const voiceClientJavaScript = String.raw`
     select.replaceChildren(...agents.map((agent) => { const option = element('option', agent.name + ' · ' + (agent.providerLabel || agent.provider)); option.value = agent.id; return option; }));
     byId('aicall-who').textContent = customer.name + (customer.phone ? ' (' + customer.phone + ')' : '');
     byId('aicall-note').value = '';
+    const defaultLanguage = element('option', 'Default (English)');
+    defaultLanguage.value = '';
+    byId('aicall-language').replaceChildren(defaultLanguage, ...voiceState.languages.map((language) => { const option = element('option', language.name); option.value = language.code; return option; }));
     message('aicall-error', '');
     message('aicall-status', '');
     aiCallDialog.showModal();
@@ -686,6 +691,7 @@ export const voiceClientJavaScript = String.raw`
       const body = { agentId: byId('aicall-agent').value, customerIds: [aiCall.customer.id] };
       const noteText = byId('aicall-note').value.trim();
       if (noteText) body.note = noteText;
+      if (byId('aicall-language').value) body.language = byId('aicall-language').value;
       const data = await api('/voice/calls', { method: 'POST', body: JSON.stringify(body) });
       const result = Array.isArray(data.results) ? data.results[0] : null;
       if (result && result.status === 'queued') {

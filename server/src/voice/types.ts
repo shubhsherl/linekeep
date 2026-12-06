@@ -2,6 +2,8 @@
  * The contract between Linekeep and one kind of voice vendor. A provider is a plain object in
  * `voice/providers/<id>.ts`, registered in `voice/providers/index.ts`; nothing else in the code base names a vendor.
  */
+import type { VoiceLanguage } from "./languages";
+
 
 export const callStatuses = ["queued", "in_progress", "completed", "failed", "no_answer", "busy", "other"] as const;
 export type VoiceCallStatus = (typeof callStatuses)[number];
@@ -53,6 +55,8 @@ export interface DispatchItem {
   customer: { id: string; name: string; phone: string };
   handler: { name: string; phone: string } | null;
   note: string | null;
+  /** The language the call should start in; null leaves the vendor's default. */
+  language: VoiceLanguage | null;
 }
 
 export interface DispatchOptions {

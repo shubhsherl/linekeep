@@ -42,6 +42,8 @@ export interface CallRow {
   recording_url: string | null;
   recording_key: string | null;
   error_code: string | null;
+  /** The short code of the language the call was asked to start in; null means the vendor's default. */
+  requested_language: string | null;
   /** Set once, by a guarded update, when the interested follow-up ran for this call; never written by `saveCall`. */
   followup_done_at: string | null;
   followup_status: string | null;
@@ -69,7 +71,7 @@ export interface CallFilter {
 
 const listColumns = `c.id, c.agent_id, c.customer_id, c.direction, c.phone, c.request_id, c.external_call_id, c.status, c.requested_by,
   c.requested_at, c.started_at, c.duration_seconds, c.summary, c.outcome, c.language, c.extracted, c.qa_score,
-  c.transcript IS NOT NULL AS has_transcript, c.recording_url, c.recording_key, c.error_code, c.created_at, c.updated_at,
+  c.transcript IS NOT NULL AS has_transcript, c.recording_url, c.recording_key, c.error_code, c.requested_language, c.created_at, c.updated_at,
   c.followup_done_at, c.followup_status, c.followup_reason, c.followup_employee_id, fe.name AS followup_employee_name,
   a.name AS agent_name, cu.name AS customer_name`;
 const from = `FROM voice_calls c JOIN voice_agents a ON a.id = c.agent_id LEFT JOIN customers cu ON cu.id = c.customer_id
@@ -80,7 +82,7 @@ export const cursorKey = (agentId: string) => `voice.rr.${agentId}`;
 
 const callColumns = ["id", "agent_id", "customer_id", "direction", "phone", "request_id", "external_call_id", "status", "requested_by", "requested_at",
   "started_at", "duration_seconds", "summary", "outcome", "language", "extracted", "qa_score", "transcript", "recording_url", "recording_key",
-  "error_code", "created_at", "updated_at"] as const;
+  "error_code", "requested_language", "created_at", "updated_at"] as const;
 
 const WINDOW_MS = 60_000;
 

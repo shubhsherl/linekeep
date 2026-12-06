@@ -1,6 +1,6 @@
 /** Placeholders an administrator may use in the request body of a generic webhook agent. */
 export const bodyPlaceholders = [
-  "customer.name", "customer.phone", "customer.id", "request.id", "handler.name", "handler.phone", "note",
+  "customer.name", "customer.phone", "customer.id", "request.id", "handler.name", "handler.phone", "note", "language", "language.code",
 ] as const;
 export type BodyPlaceholder = (typeof bodyPlaceholders)[number];
 

@@ -19,6 +19,7 @@ import {
 } from "../../voice/service";
 import { cleanText } from "../../voice/text";
 import { followUpInput } from "../../voice/followup";
+import { findVoiceLanguage, VOICE_LANGUAGES } from "../../voice/languages";
 import { callStatuses, type NormalizedVoiceResult } from "../../voice/types";
 import { serveStoredFile } from "../whatsapp/media";
 
@@ -49,6 +50,7 @@ const callsCreate = z.strictObject({
   agentId,
   customerIds: z.array(customerId).min(1).max(MAX_CALLS_PER_REQUEST),
   note: z.string().max(MAX_NOTE_LENGTH).optional(),
+  language: z.string().max(40).nullable().optional(),
 });
 const testCreate = z.strictObject({ phone: z.string().min(1).max(64) });
 const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
@@ -126,6 +128,7 @@ export function createAdminVoiceRoutes(authorize: MiddlewareHandler<AppBindings>
     context.json({
       requestId: context.get("requestId"),
       encryptionReady: encryptionReady(context.env),
+      languages: VOICE_LANGUAGES,
       providers: listProviders().map((provider) => ({
         id: provider.id, label: provider.label, description: provider.description, supportsTest: provider.supportsTest,
         setupSteps: provider.setupSteps,
@@ -183,8 +186,13 @@ export function createAdminVoiceRoutes(authorize: MiddlewareHandler<AppBindings>
 
   routes.post("/voice/calls", async (context) => {
     const input = parseBody(callsCreate, await jsonBody(context));
+    // Empty or absent keeps the vendor's default; anything else must be one of the supported languages (code or English name).
+    const asked = input.language?.trim() ?? "";
+    const language = asked ? findVoiceLanguage(asked) : null;
+    if (asked && !language) throw new ApiError(400, "invalid_language", "Choose one of the supported languages");
     const result = await requestCalls(context.env, context, {
-      agentId: input.agentId, customerIds: input.customerIds, note: cleanText(input.note, MAX_NOTE_LENGTH, true), requestedBy: adminLabel(context),
+      agentId: input.agentId, customerIds: input.customerIds, note: cleanText(input.note, MAX_NOTE_LENGTH, true), language: language ?? null,
+      requestedBy: adminLabel(context),
     });
     return context.json({ requestId: context.get("requestId"), agent: result.agent, results: result.results });
   });
