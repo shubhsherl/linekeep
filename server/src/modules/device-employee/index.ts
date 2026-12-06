@@ -55,12 +55,12 @@ export function createDeviceEmployeeRoutes(clock: Clock = () => new Date(), acce
     if (groupBy !== undefined && groupBy !== "employee") throw new HTTPException(400, { message: "Invalid query parameters" });
     const input = analyticsQuery(istDate(clock())).parse(rest);
     if (!manager) {
-      const analytics = await createAnalyticsRepository(context.env.DB).calls({ ...input, employeeIds: [scope.selfId] });
+      const analytics = await createAnalyticsRepository(context.env.DB, clock).calls({ ...input, employeeIds: [scope.selfId] });
       return context.json({ requestId: context.get("requestId"), ...analytics });
     }
     const chosen = input.employeeIds ?? scope.employeeIds;
     if (chosen.some((employeeId) => !scope.employeeIds.includes(employeeId))) throw outOfScope();
-    const analytics = await createAnalyticsRepository(context.env.DB).calls({ ...input, employeeIds: chosen });
+    const analytics = await createAnalyticsRepository(context.env.DB, clock).calls({ ...input, employeeIds: chosen });
     // Everyone included is listed (zero-filled when they made no calls); `byEmployee` is the per-person breakdown.
     const withCalls = new Map(analytics.employees.map((employee) => [employee.id, employee]));
     const employees: EmployeeAnalytics[] = chosen.map((employeeId) => withCalls.get(employeeId)

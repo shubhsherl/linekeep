@@ -309,6 +309,7 @@ test("analytics: managers cover the scope, may narrow it, and never read outside
   // Whole scope includes members who made no calls (zero-filled).
   await f.DB.prepare("DELETE FROM calls WHERE employee_id = ?").bind(f.people.A2.id).run();
   await f.DB.prepare("DELETE FROM call_logs WHERE employee_id = ?").bind(f.people.A2.id).run();
+  await f.DB.prepare("DELETE FROM analytics_cache").run(); // direct SQL bypasses the deletion routes that clear it
   const quiet = await f.json(await analytics("MA"));
   assert.equal(quiet.employees.find((employee) => employee.id === f.people.A2.id).total, 0);
   assert.equal(quiet.byEmployee, undefined);

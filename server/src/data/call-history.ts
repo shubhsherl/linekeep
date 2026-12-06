@@ -155,6 +155,8 @@ export function createCallHistoryRepository(
       const result = await db.prepare(
         "UPDATE call_logs SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL",
       ).bind(timestamp(clock), boundedId.parse(id)).run();
+      // Cached analytics would keep counting the deleted call for up to a day.
+      if (result.meta.changes > 0) await db.prepare("DELETE FROM analytics_cache").run().catch(() => undefined);
       return result.meta.changes > 0;
     },
 

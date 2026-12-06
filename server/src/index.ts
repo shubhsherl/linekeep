@@ -1,6 +1,7 @@
 import { createApp } from "./app";
 import { istDate, sendCallSummary } from "./reporting/call-summary";
 import { purgeExpiredRecordings, retentionDays } from "./retention/recordings";
+import { purgeExpiredAnalyticsCache } from "./data/analytics";
 import { purgeExpiredActivity } from "./retention/activity";
 import { purgeStaleAttachments } from "./retention/attachments";
 import { jobKeys } from "./settings/fields";
@@ -36,6 +37,8 @@ export default {
     } catch {
       failures.push(new Error("Recording retention failed"));
     }
+    // Expired analytics copies are never read again; dropping them is best effort and never fails the run.
+    await purgeExpiredAnalyticsCache(env.DB, new Date(controller.scheduledTime));
     try {
       // Abandoned chat uploads are removed once per IST day.
       const today = istDate(controller.scheduledTime);

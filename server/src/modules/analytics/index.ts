@@ -36,7 +36,7 @@ export function createAdminAnalyticsRoutes(
   routes.use("*", authorize);
   routes.get("/analytics/calls", async (context) => {
     const input = analyticsQuery(istDate(clock())).parse(queryValues(context.req.url));
-    const analytics = await createAnalyticsRepository(context.env.DB).calls(input);
+    const analytics = await createAnalyticsRepository(context.env.DB, clock).calls(input);
     return context.json({ requestId: context.get("requestId"), ...analytics });
   });
   return routes;

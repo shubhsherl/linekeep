@@ -335,6 +335,8 @@ export function createCallRepository(
         )
         .bind(timestamp(clock), id.parse(callId))
         .first<CallRow>();
+      // The analytics "recorded" figures would otherwise stay stale for up to a day.
+      if (row) await db.prepare("DELETE FROM analytics_cache").run().catch(() => undefined);
       return row ? call(row) : null;
     },
 

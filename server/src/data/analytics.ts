@@ -165,10 +165,52 @@ function metrics(row: MetricRow | undefined): AnalyticsMetrics {
   };
 }
 
-export function createAnalyticsRepository(db: D1Database) {
-  return {
-    /** Read-only aggregates over undeleted call history; exactly one D1 batch of 5 statements. */
+/** A range that includes today changes as phones sync, so it lives 10 minutes; a finished range lives 24 hours. */
+export const TODAY_CACHE_MS = 10 * minute;
+export const PAST_CACHE_MS = day;
+
+async function cacheKey(input: AnalyticsInput): Promise<string> {
+  const text = JSON.stringify([input.from, input.to, [...(input.employeeIds ?? [])].sort(), [...(input.callTypes ?? [])].sort()]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** Removes every cached analytics result; call after anything that changes past call history (deletions). */
+export async function clearAnalyticsCache(db: D1Database): Promise<void> {
+  await db.prepare("DELETE FROM analytics_cache").run().catch(() => undefined);
+}
+
+export async function purgeExpiredAnalyticsCache(db: D1Database, now: Date = new Date()): Promise<void> {
+  await db.prepare("DELETE FROM analytics_cache WHERE expires_at <= ?").bind(now.toISOString()).run().catch(() => undefined);
+}
+
+/**
+ * Analytics are expensive (thousands of rows read per request), so results are cached in D1 by query: 10 minutes when
+ * the range includes today, 24 hours when it ends before today. A cache failure never fails the request.
+ */
+export function createAnalyticsRepository(db: D1Database, clock: () => Date = () => new Date()) {
+  const repository = {
     async calls(input: AnalyticsInput): Promise<CallAnalytics> {
+      const now = clock();
+      let key: string | null = null;
+      try {
+        key = await cacheKey(input);
+        const hit = await db.prepare("SELECT body FROM analytics_cache WHERE key = ? AND expires_at > ?")
+          .bind(key, now.toISOString()).first<{ body: string }>();
+        if (hit) return JSON.parse(hit.body) as CallAnalytics;
+      } catch {
+        key = null;
+      }
+      const result = await repository.compute(input);
+      if (key) {
+        const ttl = input.to >= istDate(now) ? TODAY_CACHE_MS : PAST_CACHE_MS;
+        await db.prepare("INSERT OR REPLACE INTO analytics_cache (key, body, expires_at) VALUES (?, ?, ?)")
+          .bind(key, JSON.stringify(result), new Date(now.getTime() + ttl).toISOString()).run().catch(() => undefined);
+      }
+      return result;
+    },
+    /** Read-only aggregates over undeleted call history; exactly one D1 batch of 5 statements. */
+    async compute(input: AnalyticsInput): Promise<CallAnalytics> {
       const current = window(input.from, input.to);
       const previousFrom = addDays(input.from, -input.days);
       const previousTo = addDays(input.from, -1);
@@ -286,4 +328,5 @@ export function createAnalyticsRepository(db: D1Database) {
       };
     },
   };
+  return repository;
 }
