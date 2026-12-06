@@ -1,4 +1,5 @@
 import { communityReleasesUrl } from "../modules/app-download/community-build";
+import { voiceClientJavaScript } from "./voice-client";
 
 export const clientJavaScript = String.raw`(() => {
   'use strict';
@@ -1542,6 +1543,7 @@ export const clientJavaScript = String.raw`(() => {
     message('customer-detail-error', '');
     message('customer-calls-action-status', '');
     renderCustomerDetail(customer);
+    voiceDetailOpen();
     detailCalls.load(true);
     byId('customer-detail-heading').focus();
     byId('customer-detail').scrollIntoView({ block: 'start' });
@@ -1549,6 +1551,7 @@ export const clientJavaScript = String.raw`(() => {
   function closeCustomerDetail(restoreFocus = true) {
     closePlayer();
     detailCalls.cancel();
+    detailAi.cancel();
     const opener = customerDetail ? customerDetail.opener : null;
     customerDetail = null;
     byId('customer-detail').hidden = true;
@@ -1582,7 +1585,7 @@ export const clientJavaScript = String.raw`(() => {
       const data = await api('/customers/' + encodeURIComponent(id));
       if (customerDetail && customerDetail.customer.id === id) applyCustomerUpdate(readCustomer(data && data.customer));
     } catch (error) { message('customer-detail-error', errorMessage(error)); }
-    if (customerDetail && customerDetail.customer.id === id) detailCalls.load(true);
+    if (customerDetail && customerDetail.customer.id === id) { detailCalls.load(true); detailAi.load(); }
   }
   byId('customer-detail-back').addEventListener('click', () => closeCustomerDetail());
   byId('customer-detail-refresh').addEventListener('click', refreshCustomerDetail);
@@ -4531,6 +4534,7 @@ export const clientJavaScript = String.raw`(() => {
     drawerBackdrop.hidden = false;
     setDrawerMode(mode);
     loadDrawerCustomer();
+    voiceDrawerOpen();
     drawerTitle.focus();
   }
   function closeDrawer(restoreFocus = true) {
@@ -4543,6 +4547,7 @@ export const clientJavaScript = String.raw`(() => {
     if (drawerState.controller) drawerState.controller.abort();
     drawerState.controller = null;
     drawerConversation.close();
+    drawerAi.cancel();
     drawerState.chatId = null;
     drawerEl.dataset.open = 'false';
     drawerEl.inert = true;
@@ -6412,11 +6417,15 @@ export const clientJavaScript = String.raw`(() => {
       byId('config-section-' + item.dataset.section).hidden = !active;
     }
     if (focus) byId('config-' + name + '-heading').focus();
+    if (name === 'voice') voiceLoad();
   }
   function applyFeatures() {
     for (const name of ['customers', 'whatsapp']) byId(name + '-tab').hidden = !tabAvailable(name);
     document.body.dataset.customers = features.customers ? 'on' : 'off';
     byId('config-nav-whatsapp').hidden = !whatsappAvailable();
+    byId('config-nav-voice').hidden = !features.customers;
+    byId('customers-aicalls').hidden = !features.customers;
+    if (!features.customers && !byId('config-section-voice').hidden) selectConfigSection('features', false);
     byId('tplimg-panel').hidden = !whatsappAvailable();
     byId('tplcache-panel').hidden = !whatsappAvailable();
     byId('dhandler-panel').hidden = !whatsappAvailable();
@@ -7301,9 +7310,9 @@ export const clientJavaScript = String.raw`(() => {
   // ---- Activity log (read-only trail of who did what; every server string is rendered as text) ----
   const ACT_CHANNELS = { app: 'App', web: 'Web', admin: 'Admin', system: 'System' };
   const ACT_ACTORS = { employee: 'Employee', admin: 'Administrator', system: 'System', customer: 'Customer' };
-  const ACT_CATEGORY_NAMES = { signin: 'Sign-in', device: 'Devices', customer: 'Customers', whatsapp: 'WhatsApp', call: 'Calls', admin: 'Admin changes' };
-  const ACT_TARGET_FALLBACK = { customer: 'a customer', employee: 'an employee', device: 'a phone', call: 'a call', template: 'a template' };
-  const ACT_SOURCES = { employee_app: 'from the app', employee_web: 'on the web', admin: 'from the admin', bulk_import: 'bulk import', whatsapp_inbound: 'from an inbound WhatsApp message', default_handler: 'default handler' };
+  const ACT_CATEGORY_NAMES = { signin: 'Sign-in', device: 'Devices', customer: 'Customers', whatsapp: 'WhatsApp', call: 'Calls', voice: 'AI calls', admin: 'Admin changes' };
+  const ACT_TARGET_FALLBACK = { customer: 'a customer', employee: 'an employee', device: 'a phone', call: 'a call', template: 'a template', agent: 'a voice agent' };
+  const ACT_SOURCES = { employee_app: 'from the app', employee_web: 'on the web', admin: 'from the admin', bulk_import: 'bulk import', whatsapp_inbound: 'from an inbound WhatsApp message', ai_call_inbound: 'from an inbound AI call', default_handler: 'default handler' };
   const ACT_MEDIA = { image: 'a photo', video: 'a video', audio: 'an audio message', document: 'a file', sticker: 'a sticker' };
   const ACT_KINDS = { image: 'photo', video: 'video', audio: 'audio', document: 'file' };
   const ACT_SECTIONS = { features: 'features', whatsapp: 'WhatsApp Business', email: 'daily email report', push: 'push notification', employeeWeb: 'employee web access', activity: 'activity log', app: 'Android app' };
@@ -7479,6 +7488,17 @@ export const clientJavaScript = String.raw`(() => {
         const verb = d.change === 'set' ? 'set' : d.change === 'removed' ? 'removed' : 'changed';
         return actText(d.template) ? [verb + ' the default image of template ', element('span', d.template, 'act-target')] : [verb + ' the default image of a template'];
       }
+      case 'voice/agent_created': return ['added voice agent ', target()];
+      case 'voice/agent_updated': return ['edited voice agent ', target(), fieldNote];
+      case 'voice/agent_deleted': return ['deleted voice agent ', target()];
+      case 'voice/token_rotated': return ['generated a new result token for voice agent ', target()];
+      case 'voice/call_requested': {
+        const count = actNum(d.requested);
+        const agent = actText(d.agent) || 'a voice agent';
+        if (d.test === true) return [(actNum(d.failed) ? 'tried to send' : 'sent') + ' a test call with ' + agent];
+        return ['asked ' + agent + ' to call ' + actUnit(count, 'customer', 'customers') + ' (' + actNum(d.queued) + ' sent' + (actNum(d.skipped) ? ', ' + d.skipped + ' skipped' : '') + (actNum(d.failed) ? ', ' + d.failed + ' failed' : '') + ')'];
+      }
+      case 'voice/call_completed': return ['AI call ' + (actLookup(VOICE_STATUS, d.status) || 'ended').toLowerCase() + (actText(d.agent) ? ' (' + d.agent + ')' : '')].concat(withCustomer);
       default: return [actText(item.action).replace(/_/g, ' ')];
     }
   }
@@ -7722,9 +7742,11 @@ export const clientJavaScript = String.raw`(() => {
     ui.body.append(form);
   }
 
+${voiceClientJavaScript}
   function enterConfig() {
     settingsState.importedNote = '';
     loadSettings();
+    voiceLoad();
     loadFeatures();
     renderAppPage();
     if (whatsappAvailable()) {
@@ -7738,13 +7760,13 @@ export const clientJavaScript = String.raw`(() => {
   let activeTab = null;
   const tabNames = ['call-history', 'analytics', 'customers', 'whatsapp', 'employees', 'activity', 'config'];
   const tabTitles = { 'call-history': 'Call history', analytics: 'Call analytics', customers: 'Customers', whatsapp: 'WhatsApp chats', employees: 'Employees', activity: 'Activity', config: 'Config' };
-  const tabDescriptions = { 'call-history': 'Calls and recordings, together.', analytics: 'Call volume, talk time, connect rates and busy hours across your team.', customers: 'Customers, who handles them, and their chats and calls.', whatsapp: 'Stored WhatsApp conversations with customers.', employees: 'Manage people, enrolled devices and handovers.', activity: 'Who signed in, synced, messaged and changed what, newest first.', config: 'Features, WhatsApp, daily email, push notifications, the Android app and automatic replies.' };
+  const tabDescriptions = { 'call-history': 'Calls and recordings, together.', analytics: 'Call volume, talk time, connect rates and busy hours across your team.', customers: 'Customers, who handles them, and their chats and calls.', whatsapp: 'Stored WhatsApp conversations with customers.', employees: 'Manage people, enrolled devices and handovers.', activity: 'Who signed in, synced, messaged and changed what, newest first.', config: 'Features, WhatsApp, daily email, push notifications, AI voice agents, the Android app and automatic replies.' };
   function showTab() {
     const hashTab = location.hash.slice(1).split('?')[0];
     const selected = tabNames.includes(hashTab) && tabAvailable(hashTab) ? hashTab : 'call-history';
     if (selected !== activeTab) {
       closePlayer();
-      if (activeTab === 'config') settingsState.generatedToken = '';
+      if (activeTab === 'config') { settingsState.generatedToken = ''; voiceState.reveal = null; }
       if (activeTab === 'call-history') cancelCallHistory();
       if (activeTab === 'analytics') cancelAnalytics();
       if (invitationExpiresAt || invitationPending) clearInvitation('The displayed code was cleared when leaving this view. Invitation history remains available.');

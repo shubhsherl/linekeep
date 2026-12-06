@@ -796,4 +796,30 @@ dialog.cfg-dialog { width: min(640px, calc(100% - 28px)); }
   .act-row { padding: 10px; }
   .act-toggle { min-height: 36px; }
 }
+/* AI voice agents */
+.ai-calls { margin: 8px 0 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--wa-in); }
+.ai-calls:empty { display: none; }
+.ai-call { display: grid; gap: 4px; padding: 10px 12px; border-bottom: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+.ai-call:last-child { border-bottom: 0; }
+.ai-call-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.ai-call-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ai-call-direction { color: var(--muted); }
+.ai-call-duration { margin-left: auto; font-variant-numeric: tabular-nums; }
+.ai-call-outcome { font-weight: 600; }
+.ai-call-summary { margin: 0; white-space: pre-wrap; }
+.ai-call-details summary { cursor: pointer; color: var(--accent); font-size: 12px; }
+.ai-call-facts { margin: 6px 0; }
+.ai-call-recording, .ai-call-transcript { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0; }
+.ai-call-recording audio { width: 100%; max-width: 420px; }
+.ai-call-transcript { display: block; }
+.badge.ai-completed { color: var(--accent); background: var(--c-b9e7cf); }
+.badge.ai-queued, .badge.ai-in_progress { color: var(--c-815615); background: var(--c-fff3d9); }
+.badge.ai-failed, .badge.ai-busy, .badge.ai-no_answer { color: var(--c-962b34); background: var(--c-ffecef); }
+.cfg-copy-block { display: grid; gap: 6px; justify-items: start; }
+.cfg-copy-block .cfg-code { justify-self: stretch; }
+.cfg-code { max-height: 280px; overflow: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+.cfg-rotate-confirm { display: grid; gap: 6px; margin-top: 6px; }
+.cfg-rotate-confirm[hidden] { display: none; }
+.drawer-calls-section .ai-calls { margin-top: 4px; }
+.drawer-calls-section .ai-call-duration { margin-left: 0; }
 `;

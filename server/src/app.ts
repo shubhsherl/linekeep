@@ -33,6 +33,7 @@ import { createAdminWhatsAppMediaRoutes, createDeviceWhatsAppMediaRoutes } from 
 import { createAdminWhatsAppConfigRoutes, createDeviceWhatsAppConfigRoutes } from "./modules/whatsapp/config-routes";
 import { createAdminWhatsAppOutboundRoutes, createDeviceWhatsAppOutboundRoutes } from "./modules/whatsapp/outbound-routes";
 
+import { createAdminVoiceRoutes, createVoiceWebhookRoutes } from "./modules/voice";
 import { createAdminSettingsRoutes } from "./modules/settings";
 import { createAdminAppRoutes, createPublicDownloadRoutes } from "./modules/app-download";
 import { createWebRoutes } from "./modules/web-auth";
@@ -109,7 +110,8 @@ export function createApp() {
     }
     const limit =
       context.req.method === "POST" &&
-      (context.req.path === "/v1/device/call-logs/batch" || context.req.path === "/v1/webhooks/whatsapp")
+      (context.req.path === "/v1/device/call-logs/batch" || context.req.path === "/v1/webhooks/whatsapp"
+        || /^\/v1\/webhooks\/voice\/[^/]+$/.test(context.req.path))
         ? limitCallHistoryBody
         : limitJsonBody;
     return limit(context, next);
@@ -126,6 +128,8 @@ export function createApp() {
     context.env = applySettings(deployment, snapshot);
     return next();
   });
+  // Before the WhatsApp routes: their feature gate is a wildcard under /v1/webhooks and would answer first.
+  app.route("/v1/webhooks", createVoiceWebhookRoutes());
   app.route("/v1/webhooks", createWhatsAppWebhookRoutes());
   app.route("/v1/device", createDeviceIdentityRoutes());
   app.route("/v1/device/uploads", createRecordingRoutes());
@@ -147,6 +151,7 @@ export function createApp() {
   app.route("/v1/admin", createAdminWhatsAppOutboundRoutes(requireAdmin));
   app.route("/v1/admin", createAdminAnalyticsRoutes(requireAdmin));
   app.route("/v1/admin", createAdminActivityRoutes(requireAdmin));
+  app.route("/v1/admin", createAdminVoiceRoutes(requireAdmin));
   app.route("/v1/admin", createAdminSettingsRoutes(requireAdmin));
   app.route("/v1/admin", createAdminAppRoutes(requireAdmin));
   app.route("/", createPublicDownloadRoutes());

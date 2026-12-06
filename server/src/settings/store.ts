@@ -18,7 +18,7 @@ export class SettingsEncryptionUnavailableError extends Error {
 
 // One derived key per isolate; the secret is a deployment constant.
 let cachedCipher: { secret: string; cipher: Promise<SettingsCipher> } | undefined;
-function cipherFor(secret: string): Promise<SettingsCipher> {
+export function cipherFor(secret: string): Promise<SettingsCipher> {
   if (cachedCipher?.secret !== secret) {
     const cipher = createSettingsCipher(secret);
     cipher.catch(() => { if (cachedCipher?.cipher === cipher) cachedCipher = undefined; });

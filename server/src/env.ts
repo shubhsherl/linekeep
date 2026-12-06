@@ -6,6 +6,8 @@ export interface Env {
   ENVIRONMENT: Environment;
   MAX_RECORDING_BYTES: string;
   LOCAL_ADMIN_SECRET?: string;
+  /** Local development only: "true" lets AI voice agents dispatch to http(s)://localhost, so a local stub can play the vendor. Ignored when ENVIRONMENT is production. */
+  VOICE_ALLOW_LOCAL_VENDOR?: string;
   /** Local development only: "true" prints sign-in codes to the console of a Worker on localhost. Ignored anywhere else. */
   WEB_OTP_DEV_LOG?: string;
   TOKEN_HASH_SECRET?: string;

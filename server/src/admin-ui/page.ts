@@ -166,7 +166,7 @@ export const adminHtml = `<!doctype html>
     <section id="customers-panel" role="tabpanel" aria-labelledby="customers-tab" hidden>
       <div id="customers-browse">
         <section class="panel filters" aria-labelledby="customers-heading">
-          <div class="section-heading"><div><h2 id="customers-heading" tabindex="-1">Customers</h2></div><div class="actions"><button id="customer-bulk" class="secondary" type="button">Bulk add</button><button id="customer-add" type="button">Add customer</button></div></div>
+          <div class="section-heading"><div><h2 id="customers-heading" tabindex="-1">Customers</h2></div><div class="actions"><button id="customers-aicalls" class="secondary" type="button">AI calls</button><button id="customer-bulk" class="secondary" type="button">Bulk add</button><button id="customer-add" type="button">Add customer</button></div></div>
           <p class="hint">Only name and phone are required. Search matches names, phone digits and email addresses as literal text. Only the employees listed as handling a customer see it in the Linekeep app.</p>
           <form id="customers-form">
             <div class="filter-grid">
@@ -188,12 +188,32 @@ export const adminHtml = `<!doctype html>
           <div class="pagination"><button id="customers-more" class="secondary" type="button" hidden>Load more customers</button></div>
         </section>
       </div>
+      <section id="aicalls-view" class="panel" aria-labelledby="aicalls-heading" hidden>
+        <div class="section-heading"><div><h2 id="aicalls-heading" tabindex="-1">AI calls</h2></div>
+          <div class="actions"><button id="aicalls-refresh" class="secondary" type="button">Refresh</button><button id="aicalls-back" class="secondary" type="button">Back to customers</button></div></div>
+        <p class="hint">Every call placed or received by your AI voice agents, newest first. Dates are India time (IST) when filtering.</p>
+        <form id="aicalls-form" novalidate>
+          <div class="filter-grid">
+            <label>Agent<select name="agentId"><option value="">All agents</option></select></label>
+            <label>Status<select name="status"><option value="">Any status</option><option value="queued">Waiting for the vendor</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="no_answer">No answer</option><option value="busy">Busy</option><option value="other">Other</option></select></label>
+            <label>Direction<select name="direction"><option value="">Placed and received</option><option value="placed">Placed</option><option value="received">Received</option></select></label>
+            <label class="date-filter">From (IST)<input name="from" type="date"></label>
+            <label class="date-filter">To (IST)<input name="to" type="date"></label>
+          </div>
+          <div class="form-footer"><span></span><div class="actions"><button type="reset" class="secondary">Clear filters</button></div></div>
+          <p id="aicalls-filter-error" class="error-text" role="alert" hidden></p>
+        </form>
+        <p id="aicalls-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <ul id="aicalls-list" class="ai-calls"></ul>
+        <div class="pagination"><button id="aicalls-more" class="secondary" type="button" hidden>Load more AI calls</button></div>
+      </section>
       <section id="customer-detail" class="panel" aria-labelledby="customer-detail-heading" hidden>
         <div class="section-heading"><div><h2 id="customer-detail-heading" tabindex="-1"></h2></div>
           <div class="actions"><button id="customer-detail-refresh" class="secondary" type="button">Refresh</button><button id="customer-detail-back" class="secondary" type="button">Back to customers</button></div></div>
         <p id="customer-detail-status" role="status" aria-live="polite" aria-atomic="true"></p>
         <p id="customer-detail-error" class="error-text" role="alert" hidden></p>
         <div class="actions"><button id="customer-detail-edit" class="secondary" type="button">Edit</button><button id="customer-detail-handlers" class="secondary" type="button">Handled by</button><button id="customer-detail-archive" class="secondary delete-button" type="button">Archive</button></div>
+        <div class="actions"><button id="customer-detail-callai" class="secondary" type="button" hidden>Call with AI</button></div>
         <dl id="customer-detail-facts" class="device-facts"></dl>
         <section class="detail-section" aria-labelledby="customer-messages-heading">
           <div class="section-heading"><h3 id="customer-messages-heading">WhatsApp</h3><button id="customer-open-chat" class="secondary" type="button">Open WhatsApp chat</button></div>
@@ -207,6 +227,13 @@ export const adminHtml = `<!doctype html>
           <p id="customer-calls-error" class="error-text" role="alert" hidden></p>
           <div id="customer-calls-list" class="call-list"></div>
           <div class="pagination"><button id="customer-calls-more" class="secondary" type="button" hidden>Load more calls</button></div>
+        </section>
+        <section class="detail-section" aria-labelledby="customer-ai-heading" aria-busy="false">
+          <div class="section-heading"><h3 id="customer-ai-heading">AI calls</h3><span class="muted">Newest first · all voice agents</span></div>
+          <p id="customer-ai-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <p id="customer-ai-empty-hint" class="hint" hidden>Add a voice agent under Config &gt; Voice agents to call customers with AI.</p>
+          <ul id="customer-ai-list" class="ai-calls"></ul>
+          <div class="pagination"><button id="customer-ai-more" class="secondary" type="button" hidden>Load more AI calls</button></div>
         </section>
       </section>
     </section>
@@ -294,7 +321,7 @@ export const adminHtml = `<!doctype html>
         <form id="activity-form" novalidate>
           <div class="filter-grid">
             <label>Person<select id="activity-employee" name="employeeId"><option value="">Everyone</option></select></label>
-            <label>Type<select id="activity-category" name="category"><option value="">All activity</option><option value="signin">Sign-in</option><option value="device">Devices</option><option value="customer">Customers</option><option value="whatsapp">WhatsApp</option><option value="call">Calls</option><option value="admin">Admin changes</option></select></label>
+            <label>Type<select id="activity-category" name="category"><option value="">All activity</option><option value="signin">Sign-in</option><option value="device">Devices</option><option value="customer">Customers</option><option value="whatsapp">WhatsApp</option><option value="call">Calls</option><option value="voice">AI calls</option><option value="admin">Admin changes</option></select></label>
             <label>Where<select id="activity-channel" name="channel"><option value="">Anywhere</option><option value="app">App</option><option value="web">Web</option><option value="admin">Admin</option><option value="system">System</option></select></label>
             <label class="date-filter">From (IST)<input id="activity-from" name="from" type="date"></label>
             <label class="date-filter">To (IST)<input id="activity-to" name="to" type="date"></label>
@@ -328,6 +355,7 @@ export const adminHtml = `<!doctype html>
             <li><button class="cfg-nav-item" type="button" data-section="web">Employee web access</button></li>
             <li><button class="cfg-nav-item" type="button" data-section="app">Android app</button></li>
             <li><button class="cfg-nav-item" type="button" data-section="activity">Activity log</button></li>
+            <li id="config-nav-voice" hidden><button class="cfg-nav-item" type="button" data-section="voice">Voice agents</button></li>
           </ul>
         </nav>
         <div class="cfg-content">
@@ -396,6 +424,10 @@ export const adminHtml = `<!doctype html>
             <h2 id="config-activity-heading" class="cfg-section-title" tabindex="-1">Activity log</h2>
             <div id="settings-activity-body" class="cfg-body"></div>
           </section>
+          <section id="config-section-voice" class="cfg-section" aria-labelledby="config-voice-heading" hidden>
+            <h2 id="config-voice-heading" class="cfg-section-title" tabindex="-1">Voice agents</h2>
+            <div id="settings-voice-body" class="cfg-body"></div>
+          </section>
           <section id="config-section-whatsapp" class="cfg-section" aria-labelledby="config-whatsapp-heading" hidden>
             <h2 id="config-whatsapp-heading" class="cfg-section-title" tabindex="-1">Auto replies and quick messages</h2>
             <section class="panel cfg-block" aria-labelledby="autoreply-heading">
@@ -455,6 +487,7 @@ export const adminHtml = `<!doctype html>
         <div class="actions drawer-actions">
           <button id="drawer-open-chat" type="button">WhatsApp chat</button>
           <button id="drawer-open-detail" class="secondary" type="button">Open full details</button>
+          <button id="drawer-call-ai" class="secondary" type="button" hidden>Call with AI</button>
           <button id="drawer-edit" class="secondary" type="button">Edit</button>
         </div>
         <dl id="drawer-facts" class="drawer-facts"></dl>
@@ -468,6 +501,13 @@ export const adminHtml = `<!doctype html>
           <p id="drawer-calls-status" class="hint" role="status" aria-live="polite" aria-atomic="true"></p>
           <button id="drawer-calls-retry" class="secondary" type="button" hidden>Try again</button>
           <ul id="drawer-calls" class="drawer-calls"></ul>
+        </section>
+        <section class="drawer-calls-section" aria-labelledby="drawer-ai-heading">
+          <h4 id="drawer-ai-heading" class="drawer-label">AI calls</h4>
+          <p id="drawer-ai-status" class="hint" role="status" aria-live="polite" aria-atomic="true"></p>
+          <p id="drawer-ai-empty-hint" class="hint" hidden>Add a voice agent under Config &gt; Voice agents to call customers with AI.</p>
+          <ul id="drawer-ai-list" class="ai-calls"></ul>
+          <button id="drawer-ai-more" class="secondary" type="button" hidden>Show more AI calls</button>
         </section>
       </div>
     </div>
@@ -608,6 +648,18 @@ export const adminHtml = `<!doctype html>
       <div id="handlers-choices" class="choice-list"></div>
       <p id="handlers-status" role="status" aria-live="polite"></p><p id="handlers-error" class="error-text" role="alert" hidden></p>
       <div class="actions"><button id="cancel-handlers" class="secondary" type="button">Cancel</button><button id="confirm-handlers" type="submit">Save handling employees</button></div>
+    </fieldset></form>
+  </dialog>
+  <dialog id="aicall-dialog" aria-labelledby="aicall-title" aria-describedby="aicall-description">
+    <h2 id="aicall-title">Call with AI</h2>
+    <p id="aicall-description" class="hint">An AI voice agent will phone this customer now.</p>
+    <p id="aicall-who" class="delete-name"></p>
+    <form id="aicall-form"><fieldset>
+      <label>Voice agent<select id="aicall-agent" required></select></label>
+      <label>Note for the agent (optional)<textarea id="aicall-note" rows="3" maxlength="500"></textarea></label>
+      <p class="notice">A real phone call will be placed to this customer and may cost money. The vendor records the call. You are responsible for the customer’s consent and for Do Not Disturb rules. The name, number and your note are sent to the vendor.</p>
+      <p id="aicall-status" role="status" aria-live="polite"></p><p id="aicall-error" class="error-text" role="alert" hidden></p>
+      <div class="actions"><button id="cancel-aicall" class="secondary" type="button">Cancel</button><button id="confirm-aicall" type="submit">Place AI call</button></div>
     </fieldset></form>
   </dialog>
   <dialog id="archive-dialog" aria-labelledby="archive-title" aria-describedby="archive-description">

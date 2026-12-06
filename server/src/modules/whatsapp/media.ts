@@ -15,7 +15,7 @@ const messageId = z.string().regex(/^wam_[0-9a-f-]{36}$/).or(z.string().regex(/^
 /** Types a browser may show inline. Anything else is offered as a download only, so a hostile file never runs in our origin. */
 const inlineTypes = new Set([
   "image/jpeg", "image/png", "image/webp", "image/gif",
-  "audio/ogg", "audio/mpeg", "audio/mp4", "audio/aac", "audio/amr", "audio/opus",
+  "audio/ogg", "audio/mpeg", "audio/wav", "audio/x-wav", "audio/mp4", "audio/aac", "audio/amr", "audio/opus",
   "video/mp4", "video/3gpp", "application/pdf",
 ]);
 

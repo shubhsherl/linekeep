@@ -3,7 +3,7 @@
  * keys listed for that pair are kept: whatever else a caller passes is dropped, so message text, notes, phone
  * numbers, codes and file contents cannot reach the table by accident.
  */
-export const activityCategories = ["signin", "device", "customer", "whatsapp", "call", "admin"] as const;
+export const activityCategories = ["signin", "device", "customer", "whatsapp", "call", "admin", "voice"] as const;
 export type ActivityCategory = (typeof activityCategories)[number];
 
 export const activityChannels = ["app", "web", "admin", "system"] as const;
@@ -12,7 +12,7 @@ export type ActivityChannel = (typeof activityChannels)[number];
 export const activityActorTypes = ["employee", "admin", "system", "customer"] as const;
 export type ActivityActorType = (typeof activityActorTypes)[number];
 
-export const activityTargetTypes = ["customer", "employee", "device", "call", "template"] as const;
+export const activityTargetTypes = ["customer", "employee", "device", "call", "template", "agent"] as const;
 export type ActivityTargetType = (typeof activityTargetTypes)[number];
 
 /** Allowed detail keys per action. See server/README.md ("Activity log") for what each one means. */
@@ -69,6 +69,15 @@ export const activityCatalog = {
     auto_replies_changed: ["change"],
     quick_messages_changed: ["change"],
     template_images_changed: ["change", "template"],
+  },
+  // AI voice agents. Never a phone number, summary, transcript or the vendor's text.
+  voice: {
+    agent_created: ["provider", "enabled"],
+    agent_updated: ["fields", "enabled"],
+    agent_deleted: ["provider"],
+    token_rotated: [],
+    call_requested: ["agent", "requested", "queued", "skipped", "failed", "test"],
+    call_completed: ["agent", "status", "outcome"],
   },
 } as const satisfies Record<ActivityCategory, Record<string, readonly string[]>>;
 

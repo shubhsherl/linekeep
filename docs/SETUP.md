@@ -141,6 +141,10 @@ If a verify token already exists, registering needs a new value, so setup asks b
 
 **What setup asks for push:** the path to the service-account JSON (it must parse and contain `client_email`, `private_key` and `project_id`) and either the path to `google-services.json` or the four values `apiKey`, `appId`, `projectId`, `senderId`. Both files must come from the same Firebase project. It sets `FCM_SERVICE_ACCOUNT` (the key file's JSON, stored only in Cloudflare) and `FIREBASE_CLIENT_CONFIG` (the four public identifiers). File paths may be in the answers file; file contents are never printed or accepted inline. Phones fetch the Firebase settings from the server, so no new app build is needed. **Stays manual:** creating the Firebase project, the service account and its key, and optionally restricting the API key in Google Cloud.
 
+### AI voice agents (optional)
+
+Under **Config → Voice agents** you can connect an AI voice vendor (Tuning Voice or any vendor with a JSON webhook) with no code and no redeploy; it needs Customers switched on and `TOKEN_HASH_SECRET` set (setup does this). The page walks through the vendor-side steps. You are responsible for customer consent and Do Not Disturb compliance. See [AI voice agents](../server/README.md#ai-voice-agents).
+
 ## 4. Sign in and create the first employee
 
 1. Open the admin URL the script printed (`https://<worker>.<subdomain>.workers.dev/admin`).

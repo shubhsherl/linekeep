@@ -84,14 +84,14 @@ function item(row: ActivityRow): ActivityItem {
 }
 
 /** Window [00:00 IST of `from`, 00:00 IST of the day after `to`) as UTC timestamps. */
-function dayWindow(from: string | undefined, to: string | undefined) {
+export function dayWindow(from: string | undefined, to: string | undefined) {
   return {
     start: from ? new Date(Date.parse(`${from}T00:00:00.000Z`) - istOffset).toISOString() : undefined,
     end: to ? new Date(Date.parse(`${to}T00:00:00.000Z`) + day - istOffset).toISOString() : undefined,
   };
 }
 
-const likeEscape = (text: string) => text.replace(/[\\%_]/g, (character) => `\\${character}`);
+export const likeEscape = (text: string) => text.replace(/[\\%_]/g, (character) => `\\${character}`);
 
 function where(filter: ActivityFilters, cursor?: { at: string; id: string }) {
   const conditions: string[] = [];
