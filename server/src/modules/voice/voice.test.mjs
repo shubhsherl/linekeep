@@ -14,7 +14,7 @@ const { readPath, isValidPath } = await loadModule("../voice/text.ts");
 
 const adminSecret = "synthetic-voice-admin-secret-not-for-deployment";
 const tokenSecret = "synthetic-voice-token-secret-not-for-deployment";
-const HOOK_TOKEN = "0123456789abcdef0123456789abcdef";
+const HOOK_TOKEN = "synthetic-voice-hook-token-for-tests";
 const HOOK_URL = `https://voice.tuningresearch.com/api/webhooks/${HOOK_TOKEN}`;
 const GENERIC_URL = "https://agent.example.test/hooks/SECRETPATH0123456789";
 const PHONE = "9876500001";
