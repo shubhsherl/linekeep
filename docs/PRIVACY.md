@@ -72,7 +72,7 @@ We may disclose information if the law requires it or to protect our legal right
 
 ### AI voice calls
 
-If AI voice agents are switched on, we send the voice provider the customer's name, phone number, our reference number and an optional note. The provider calls the customer, usually records the call, and sends back the result: whether it connected, the outcome, a summary, answers it extracted, a quality score, the call length and a link to the recording. We store those results with the customer's record, together with a copy of the transcript or the recording only if we have chosen to keep them. We call only people who have agreed to be called and respect Do Not Disturb rules. On request we also delete the AI call records we hold for a person, and ask the provider to delete theirs.
+If AI voice agents are switched on, we send the voice provider the customer's name, phone number, our reference number, the language we ask the call to start in and an optional note. The provider calls the customer, usually records the call, and sends back the result: whether it connected, the outcome, a summary, answers it extracted, a quality score, the call length and a link to the recording. We store those results with the customer's record, together with a copy of the transcript or the recording only if we have chosen to keep them. Stored transcripts and recordings can contain personal information; only administrators can read or play them, and each time one is opened the Activity log records who did it (not what it said). We call only people who have agreed to be called and respect Do Not Disturb rules. On request we also delete the AI call records we hold for a person, and ask the provider to delete theirs.
 
 ## Where it is stored
 

@@ -79,6 +79,8 @@ export const activityCatalog = {
     call_requested: ["agent", "requested", "queued", "skipped", "failed", "test"],
     call_completed: ["agent", "status", "outcome"],
     followup: ["agent", "assigned", "template", "reason"],
+    transcript_viewed: ["agent", "call"],
+    recording_played: ["agent", "call"],
   },
 } as const satisfies Record<ActivityCategory, Record<string, readonly string[]>>;
 

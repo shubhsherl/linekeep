@@ -5,21 +5,22 @@ import { z } from "zod";
 import { recordActivity, requestActor } from "../../activity/record";
 import type { AppBindings } from "../../app";
 import { createCustomerRepository } from "../../data/customers";
-import { dayWindow } from "../../data/activity";
+import { csvCell, dayWindow } from "../../data/activity";
 import { defer } from "../../http/defer";
 import { ApiError } from "../../http/errors";
 import { constantTimeEqual } from "../../security/web-crypto";
 import { requireFeature } from "../../settings/gate";
 import { getProvider, listProviders } from "../../voice/providers";
-import { createVoiceRepository, type CallCursor } from "../../voice/repository";
+import { createVoiceRepository, type CallCursor, type CallDetailRow, type CallFilter } from "../../voice/repository";
 import { encryptionReady, hashToken } from "../../voice/secrets";
 import {
-  callDto, createAgent, describeAgent, ingestResults, MAX_CALLS_PER_REQUEST, MAX_NOTE_LENGTH, removeAgent, requestCalls,
+  callDetailDto, callDto, createAgent, describeAgent, ingestResults, MAX_CALLS_PER_REQUEST, MAX_NOTE_LENGTH, removeAgent, requestCalls,
   RESULT_RATE_PER_MINUTE, rotateToken, sendTestCall, updateAgent,
 } from "../../voice/service";
 import { cleanText } from "../../voice/text";
 import { followUpInput } from "../../voice/followup";
 import { findVoiceLanguage, VOICE_LANGUAGES } from "../../voice/languages";
+import { copyRecording } from "../../voice/recording";
 import { callStatuses, type NormalizedVoiceResult } from "../../voice/types";
 import { serveStoredFile } from "../whatsapp/media";
 
@@ -57,16 +58,67 @@ const calendarDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((value) => {
   const parsed = new Date(`${value}T00:00:00.000Z`);
   return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
 });
-const listQuery = z.strictObject({
+const MAX_PAGE = 50;
+const MAX_EXPORT_ROWS = 5000;
+const VIEW_LOG_WINDOW_MS = 5 * 60_000;
+const flag = z.enum(["true", "false"]).transform((value) => value === "true");
+const filterFields = {
   agentId: agentId.optional(),
   customerId: customerId.optional(),
   status: z.enum(callStatuses).optional(),
   direction: z.enum(["placed", "received"]).optional(),
   from: calendarDate.optional(),
   to: calendarDate.optional(),
+  q: z.string().trim().min(1).max(100).optional(),
+  outcome: z.string().trim().min(1).max(200).optional(),
+  interested: flag.optional(),
+  hasRecording: flag.optional(),
+  hasTranscript: flag.optional(),
+};
+const filterQuery = z.strictObject(filterFields);
+const listQuery = z.strictObject({
+  ...filterFields,
   cursor: z.string().min(1).max(512).optional(),
-  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(100)).optional(),
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(MAX_PAGE)).optional(),
 });
+
+/** The repository's filter for a parsed query; a `false` flag means "no restriction". */
+function toFilter(query: z.infer<typeof filterQuery>): CallFilter {
+  const { from, to, interested, hasRecording, hasTranscript, ...rest } = query;
+  const { start, end } = dayWindow(from, to);
+  return { ...rest, start, end, interested: interested || undefined, hasRecording: hasRecording || undefined, hasTranscript: hasTranscript || undefined };
+}
+
+/** The last `days` India days ending today, as YYYY-MM-DD. */
+function lastDays(days: number): { from: string; to: string } {
+  const to = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+  return { from: new Date(Date.parse(`${to}T00:00:00.000Z`) - (days - 1) * 86_400_000).toISOString().slice(0, 10), to };
+}
+
+const istStamp = (iso: string) => new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 19).replace("T", " ");
+const exportHeader = ["time_ist", "direction", "customer", "phone", "agent", "status", "duration_seconds", "outcome", "interested", "district", "state", "business_type", "callback_time", "summary"];
+
+async function callOr404(context: Context<AppBindings>): Promise<CallDetailRow> {
+  const id = callId.safeParse(context.req.param("callId"));
+  const row = id.success ? await createVoiceRepository(context.env.DB).getCall(id.data) : null;
+  if (!row) throw new ApiError(404, "NOT_FOUND", "AI call not found");
+  return row;
+}
+
+/** Logs that an administrator opened a call's transcript or recording, without its content, at most once per call and five minutes. */
+async function recordViewOnce(context: Context<AppBindings>, action: "transcript_viewed" | "recording_played", call: CallDetailRow): Promise<void> {
+  const who = requestActor(context);
+  const since = new Date(Date.now() - VIEW_LOG_WINDOW_MS).toISOString();
+  const seen = await context.env.DB.prepare(
+    "SELECT 1 AS found FROM activity_log WHERE actor_id = ? AND occurred_at >= ? AND category = 'voice' AND action = ? AND json_extract(details, '$.call') = ? LIMIT 1",
+  ).bind(who.actor.id ?? "", since, action, call.id).first();
+  if (seen) return;
+  await recordActivity(context, {
+    ...who, category: "voice", action,
+    target: call.customer_id ? { type: "customer", id: call.customer_id, label: call.customer_name } : { type: "agent", id: call.agent_id, label: call.agent_name },
+    details: { agent: call.agent_name, call: call.id },
+  });
+}
 
 function queryValues(url: string) {
   const values: Record<string, string> = Object.create(null);
@@ -198,27 +250,66 @@ export function createAdminVoiceRoutes(authorize: MiddlewareHandler<AppBindings>
   });
 
   routes.get("/voice/calls", async (context) => {
-    const { cursor, limit, from, to, ...filter } = parseBody(listQuery, queryValues(context.req.url));
-    const { start, end } = dayWindow(from, to);
-    const page = await createVoiceRepository(context.env.DB).listCalls({ ...filter, start, end }, { cursor: cursor ? decodeCursor(cursor) : undefined, limit: limit ?? 25 });
+    const { cursor, limit, ...query } = parseBody(listQuery, queryValues(context.req.url));
+    const page = await createVoiceRepository(context.env.DB).listCalls(toFilter(query), { cursor: cursor ? decodeCursor(cursor) : undefined, limit: limit ?? 25 });
     return context.json({ requestId: context.get("requestId"), items: page.items.map(callDto), nextCursor: page.nextCursor ? encodeCursor(page.nextCursor) : null });
   });
 
+  // Totals for the filtered calls. Without dates the last 30 India days are used so the scan stays small.
+  routes.get("/voice/calls/stats", async (context) => {
+    const query = parseBody(filterQuery, queryValues(context.req.url));
+    const window = query.from || query.to ? { from: query.from, to: query.to } : lastDays(30);
+    const filter = toFilter({ ...query, ...window });
+    const repository = createVoiceRepository(context.env.DB);
+    const [totals, outcomes] = await Promise.all([repository.callStats(filter), repository.outcomeCounts(filter)]);
+    return context.json({ requestId: context.get("requestId"), from: window.from ?? null, to: window.to ?? null, ...totals, outcomes });
+  });
+
+  // CSV of the filtered calls (at most 5,000 rows, no transcripts). Cells that a spreadsheet would run as a formula are neutralised.
+  routes.get("/voice/calls/export", async (context) => {
+    const filter = toFilter(parseBody(filterQuery, queryValues(context.req.url)));
+    const page = await createVoiceRepository(context.env.DB).listCalls(filter, { limit: MAX_EXPORT_ROWS });
+    const lines = [exportHeader.join(",")];
+    for (const row of page.items) {
+      const call = callDto(row);
+      const answer = (key: string) => { const value = call.extracted?.[key]; return value === undefined || value === null ? "" : String(value); };
+      lines.push([
+        istStamp(call.requestedAt), call.direction, call.customer?.name ?? "", call.phone ?? "", call.agentName, call.status, call.durationSeconds ?? "", call.outcome ?? "",
+        call.interested === null ? "" : call.interested ? "yes" : "no", answer("district"), answer("state"), answer("business_type"), answer("preferred_callback_time"), call.summary ?? "",
+      ].map(csvCell).join(","));
+    }
+    context.header("Content-Type", "text/csv; charset=utf-8");
+    context.header("Content-Disposition", `attachment; filename="linekeep-ai-calls-${new Date().toISOString().slice(0, 10)}.csv"`);
+    if (page.nextCursor) context.header("X-Export-Truncated", "true");
+    return context.body(`${lines.join("\r\n")}\r\n`);
+  });
+
   routes.get("/voice/calls/:callId", async (context) => {
-    const id = callId.safeParse(context.req.param("callId"));
-    const row = id.success ? await createVoiceRepository(context.env.DB).getCall(id.data) : null;
-    if (!row) throw new ApiError(404, "NOT_FOUND", "AI call not found");
-    return context.json({ requestId: context.get("requestId"), call: { ...callDto(row), transcript: row.transcript } });
+    const row = await callOr404(context);
+    // Opening a stored transcript is an administrator reading call content; once per call and five minutes is enough.
+    if (row.transcript !== null) await recordViewOnce(context, "transcript_viewed", row);
+    return context.json({ requestId: context.get("requestId"), call: callDetailDto(row) });
   });
 
   routes.get("/voice/calls/:callId/recording", async (context) => {
-    const id = callId.safeParse(context.req.param("callId"));
-    const row = id.success ? await createVoiceRepository(context.env.DB).getCall(id.data) : null;
-    if (!row) throw new ApiError(404, "NOT_FOUND", "AI call not found");
-    if (row.recording_key) return serveStoredFile(context.env, context.req.raw, { key: row.recording_key, mimeType: null, fileName: `ai-call-${row.id}` });
+    const row = await callOr404(context);
+    if (row.recording_key) {
+      await recordViewOnce(context, "recording_played", row);
+      return serveStoredFile(context.env, context.req.raw, { key: row.recording_key, mimeType: null, fileName: `ai-call-${row.id}` });
+    }
     // Not copied into Linekeep: the vendor's own link, which the vendor may let expire. Never a redirect.
-    if (row.recording_url?.startsWith("https://")) return context.json({ requestId: context.get("requestId"), stored: false, url: row.recording_url, mayExpire: true });
+    if (row.recording_url?.startsWith("https://")) {
+      await recordViewOnce(context, "recording_played", row);
+      return context.json({ requestId: context.get("requestId"), stored: false, url: row.recording_url, mayExpire: true });
+    }
     throw new ApiError(404, "NOT_FOUND", "This call has no recording");
+  });
+
+  // Copies the vendor's recording into private storage now. Always 200 with a fixed outcome; "not_ready" means try again shortly.
+  routes.post("/voice/calls/:callId/recording/copy", async (context) => {
+    const row = await callOr404(context);
+    const outcome = await copyRecording(context.env, row.id);
+    return context.json({ requestId: context.get("requestId"), outcome, stored: outcome === "stored" || outcome === "already_stored" });
   });
 
   routes.get("/customers/:customerId/voice-calls", async (context) => {

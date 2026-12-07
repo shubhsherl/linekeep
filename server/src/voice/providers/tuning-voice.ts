@@ -64,6 +64,8 @@ export const tuningVoice: VoiceProvider = {
   label: "Tuning Voice",
   description: "AI phone agents from voice.tuningresearch.com. Linekeep sends a lead to a flow; the flow calls the customer and posts the outcome back.",
   supportsTest: true,
+  // Tuning's recording links work without signing in for 7 days.
+  recordingLinkDays: 7,
   fields: [
     {
       key: "webhookUrl", label: "Webhook intake URL", kind: "text", secret: true, required: true, format: "url", maxLength: 500,
@@ -126,6 +128,7 @@ export const tuningVoice: VoiceProvider = {
       transcript: read("transcript"),
       recordingUrl: read("recording_url"),
       language: read("language"),
+      sentiment: read("sentiment"),
     });
   },
 

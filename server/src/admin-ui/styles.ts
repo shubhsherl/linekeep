@@ -825,4 +825,29 @@ dialog.cfg-dialog { width: min(640px, calc(100% - 28px)); }
 .ai-call-followup { margin: 0; }
 .cfg-followup-template { display: grid; gap: 8px; margin: 8px 0; }
 #voice-followup-panel .choice-list { max-height: 220px; overflow: auto; }
+/* AI calls tab */
+#ai-calls-panel { display: grid; gap: 16px; }
+#aic-main, #aic-list-view { display: grid; gap: 16px; min-width: 0; }
+#aic-main[hidden], #aic-list-view[hidden], #aic-empty[hidden], #aic-detail[hidden] { display: none; }
+.aic-table { width: 100%; border-collapse: collapse; font-size: 13px; background: var(--wa-in); }
+.aic-table th, .aic-table td { padding: 8px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.aic-table thead th { background: var(--c-f4f8f5); font-weight: 700; white-space: nowrap; }
+#aic-table { min-width: 980px; }
+.aic-table td .hint { margin: 2px 0 0; }
+.aic-table td .ai-call-followup .badge { white-space: normal; }
+.aic-table tbody tr:hover { background: var(--hover); }
+.aic-answers th { width: 14rem; color: var(--muted); font-weight: 500; }
+.aic-detail-head { display: grid; gap: 8px; margin-bottom: 8px; }
+.aic-detail-title { margin: 0; }
+.aic-followup { margin: 8px 0; }
+.aic-transcript-tools { align-items: center; }
+.aic-transcript-tools input[type=search] { max-width: 280px; }
+.aic-chat { display: grid; grid-auto-rows: max-content; align-content: start; gap: 8px; max-height: 480px; overflow: auto; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--wa-bg); }
+.aic-bubble { max-width: min(560px, 85%); padding: 6px 10px; border-radius: 8px; background: var(--wa-in); box-shadow: 0 1px 1px rgba(0, 0, 0, .12); }
+.aic-bubble p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.aic-bubble mark { background: #ffe58a; color: inherit; }
+.aic-bot { justify-self: start; }
+.aic-customer { justify-self: end; background: var(--wa-out); }
+.aic-speaker { display: block; margin-bottom: 2px; color: var(--muted); font-size: 11px; font-weight: 650; }
+#aic-detail-body audio { width: 100%; max-width: 480px; }
 `;

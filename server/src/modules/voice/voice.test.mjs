@@ -250,8 +250,8 @@ test("Tuning dispatch: lead shape, idempotency key, array batching, no secrets i
   assert.deepEqual(rows.map((row) => row.status), ["queued", "queued"]);
   assert.deepEqual(call.body.map((lead) => lead.linekeep_request_id).sort(), rows.map((row) => row.request_id).sort());
   assert.ok(rows.every((row) => row.direction === "placed" && row.requested_by === "local"));
-  // The note is not stored with the call.
-  assert.ok(!JSON.stringify(rows).includes("renewal"));
+  // The note is kept on the call (for its detail), and never sent anywhere but the vendor.
+  assert.deepEqual(rows.map((row) => row.request_note), ["Ask about renewal", "Ask about renewal"]);
   // A single customer goes out as a plain object.
   const solo = await f.customer("Solo Example", "9876500003");
   await f.admin("POST", "/v1/admin/voice/calls", { agentId: agent.id, customerIds: [solo.id] });

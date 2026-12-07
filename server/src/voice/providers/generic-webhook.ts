@@ -32,6 +32,7 @@ const mapping: { key: string; label: string; help?: string }[] = [
   { key: "mapTranscript", label: "Transcript (optional)", help: "Kept only when the agent is set to store transcripts." },
   { key: "mapExtracted", label: "Extracted fields (optional)", help: "A JSON object of answers (at most 30 fields; text is cut to 500 characters)." },
   { key: "mapLanguage", label: "Language (optional)" },
+  { key: "mapSentiment", label: "Sentiment (optional)", help: "A word such as positive, neutral or negative." },
 ];
 
 const mappingFields: ProviderField[] = mapping.map((entry) => ({
@@ -146,6 +147,7 @@ export const genericWebhook: VoiceProvider = {
       transcript: at("mapTranscript"),
       recordingUrl: at("mapRecordingUrl"),
       language: at("mapLanguage"),
+      sentiment: at("mapSentiment"),
     });
   },
 

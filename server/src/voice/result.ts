@@ -19,6 +19,7 @@ export interface RawVoiceResult {
   transcript?: unknown;
   recordingUrl?: unknown;
   language?: unknown;
+  sentiment?: unknown;
 }
 
 export const MAX_EXTRACTED_KEYS = 30;
@@ -122,6 +123,7 @@ export function finishResult(raw: RawVoiceResult): ParseOutcome {
     transcript: cleanText(raw.transcript, 40000, true),
     recordingUrl: cleanRecordingUrl(raw.recordingUrl),
     language: cleanText(raw.language, 40),
+    sentiment: (() => { const word = cleanText(raw.sentiment, 20)?.toLowerCase(); return word && /^[a-z][a-z ]{0,19}$/.test(word) ? word : null; })(),
   };
   return { ok: true, result };
 }

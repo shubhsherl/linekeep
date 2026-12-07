@@ -78,7 +78,7 @@ export const voiceClientJavaScript = String.raw`
     const add = settingsButton(ui, 'Add agent', () => { voiceState.view = 'new'; voiceState.editing = null; voiceState.providerId = ''; renderVoiceSection(); byId('config-voice-heading').focus(); });
     add.id = 'voice-add-agent';
     add.disabled = !voiceState.encryptionReady;
-    const calls = settingsButton(ui, 'Open AI calls list', () => { location.hash = 'customers'; showTab(); aiPanelOpen(); }, true);
+    const calls = settingsButton(ui, 'Open AI calls', () => { location.hash = 'ai-calls'; showTab(); }, true);
     actions.append(add, calls);
     panel.append(actions);
     const list = element('div', undefined, 'management-list cfg-list');
@@ -229,7 +229,7 @@ export const voiceClientJavaScript = String.raw`
     const transcriptField = switchField(ui, 'storeTranscripts', 'Store call transcripts in Linekeep', agent ? agent.options.storeTranscripts : false);
     const recordingField = switchField(ui, 'storeRecordings', 'Copy call recordings into Linekeep’s private storage', agent ? agent.options.storeRecordings : false);
     const enabledField = switchField(ui, 'enabled', 'Agent is on (can place calls and receive results)', agent ? agent.enabled : true);
-    const options = formPanel('Options', 'Transcripts can contain personal information. A recording link from the vendor usually expires after a few days; copies kept in Linekeep do not (they are limited to 25 MB each).');
+    const options = formPanel('Options', 'Stored transcripts and recordings can contain personal information. They are visible to administrators only, and opening a transcript or playing a recording is recorded in the Activity log. A recording link from the vendor usually expires after a few days; copies kept in Linekeep do not (they are limited to 25 MB each).');
     options.append(createField.node, transcriptField.node, recordingField.node);
     if (agent) options.append(enabledField.node);
     form.append(options);
@@ -548,6 +548,12 @@ export const voiceClientJavaScript = String.raw`
     item.dataset.callId = call.id;
     const head = element('div', undefined, 'ai-call-head');
     head.append(element('span', dateText(call.requestedAt), 'ai-call-time'));
+    if (options.onOpen) {
+      const open = element('button', 'Open in AI calls', 'link-button');
+      open.type = 'button';
+      open.addEventListener('click', () => options.onOpen(call));
+      head.append(open);
+    }
     if (options.showCustomer) {
       if (call.customer && options.onCustomer) {
         const link = element('button', call.customer.name, 'link-button');
@@ -621,13 +627,18 @@ export const voiceClientJavaScript = String.raw`
   function aiEmptyText() {
     return voiceReadyAgents().length ? 'No AI calls yet.' : 'No AI calls yet. Add a voice agent under Config > Voice agents to start.';
   }
+  // A customer's call row opens its full detail in the AI calls tab (the deep link #ai-calls/<call id>).
+  function aiOpenCall(call) {
+    closeDrawer(false);
+    location.hash = 'ai-calls/' + call.id;
+  }
 
   const drawerAi = createAiCallsWidget({
-    listId: 'drawer-ai-list', statusId: 'drawer-ai-status', moreId: 'drawer-ai-more', pageSize: 5, emptyText: aiEmptyText,
+    listId: 'drawer-ai-list', statusId: 'drawer-ai-status', moreId: 'drawer-ai-more', pageSize: 5, emptyText: aiEmptyText, onOpen: aiOpenCall,
     path: () => '/customers/' + encodeURIComponent(drawerState.id) + '/voice-calls', params: () => new URLSearchParams()
   });
   const detailAi = createAiCallsWidget({
-    listId: 'customer-ai-list', statusId: 'customer-ai-status', moreId: 'customer-ai-more', pageSize: 10, emptyText: aiEmptyText,
+    listId: 'customer-ai-list', statusId: 'customer-ai-status', moreId: 'customer-ai-more', pageSize: 10, emptyText: aiEmptyText, onOpen: aiOpenCall,
     path: () => '/customers/' + encodeURIComponent(customerDetail.customer.id) + '/voice-calls', params: () => new URLSearchParams()
   });
 
@@ -640,7 +651,6 @@ export const voiceClientJavaScript = String.raw`
     for (const id of ['drawer-call-ai', 'customer-detail-callai']) byId(id).hidden = !ready;
     byId('drawer-ai-empty-hint').hidden = !features.customers || ready || !voiceState.loaded;
     byId('customer-ai-empty-hint').hidden = !features.customers || ready || !voiceState.loaded;
-    byId('customers-aicalls').hidden = !features.customers;
   }
   function voiceDrawerOpen() {
     drawerAi.clear();
@@ -726,57 +736,4 @@ export const voiceClientJavaScript = String.raw`
     if (target) openAiCallDialog(target, event.currentTarget, (text) => { detailAi.load().then(() => { if (text) message('customer-ai-status', text); }); });
   });
 
-  // ---- AI calls list (Customers tab) ----
-  const aiPanelNode = byId('aicalls-view');
-  const aiPanelFilters = byId('aicalls-form');
-  const aiPanel = createAiCallsWidget({
-    listId: 'aicalls-list', statusId: 'aicalls-status', moreId: 'aicalls-more', pageSize: 25, showCustomer: true,
-    onCustomer: (customer, opener) => openDrawer({ id: customer.id, name: customer.name }, opener),
-    emptyText: () => (aiPanelFilters.querySelector('[name=agentId]').value || aiPanelFilters.querySelector('[name=status]').value || aiPanelFilters.querySelector('[name=direction]').value || aiPanelFilters.querySelector('[name=from]').value || aiPanelFilters.querySelector('[name=to]').value)
-      ? 'No AI calls match these filters.' : aiEmptyText(),
-    path: () => '/voice/calls',
-    params: () => {
-      const params = new URLSearchParams();
-      for (const name of ['agentId', 'status', 'direction', 'from', 'to']) { const value = aiPanelFilters.querySelector('[name=' + name + ']').value; if (value) params.set(name, value); }
-      return params;
-    }
-  });
-  function aiPanelFillAgents() {
-    const select = aiPanelFilters.querySelector('[name=agentId]');
-    const keep = select.value;
-    const all = element('option', 'All agents');
-    all.value = '';
-    select.replaceChildren(all, ...voiceState.agents.map((agent) => { const option = element('option', agent.name); option.value = agent.id; return option; }));
-    select.value = voiceState.agents.some((agent) => agent.id === keep) ? keep : '';
-  }
-  function aiPanelOpen() {
-    if (!features.customers) return;
-    if (customerDetail) closeCustomerDetail(false);
-    closeDrawer(false);
-    byId('customers-browse').hidden = true;
-    aiPanelNode.hidden = false;
-    aiPanelFillAgents();
-    voiceEnsureAgents().then(() => { aiPanelFillAgents(); voiceUpdateButtons(); });
-    aiPanelApply();
-    byId('aicalls-heading').focus();
-  }
-  function aiPanelClose() {
-    aiPanel.cancel();
-    aiPanelNode.hidden = true;
-    byId('customers-browse').hidden = false;
-    byId('customers-aicalls').focus();
-  }
-  function aiPanelApply() {
-    const from = aiPanelFilters.querySelector('[name=from]').value;
-    const to = aiPanelFilters.querySelector('[name=to]').value;
-    if (from && to && from > to) { message('aicalls-filter-error', 'The From date must be on or before the To date.'); return; }
-    message('aicalls-filter-error', '');
-    aiPanel.load();
-  }
-  aiPanelFilters.addEventListener('change', aiPanelApply);
-  aiPanelFilters.addEventListener('reset', () => { queueMicrotask(aiPanelApply); });
-  aiPanelFilters.addEventListener('submit', (event) => { event.preventDefault(); aiPanelApply(); });
-  byId('customers-aicalls').addEventListener('click', aiPanelOpen);
-  byId('aicalls-back').addEventListener('click', aiPanelClose);
-  byId('aicalls-refresh').addEventListener('click', aiPanelApply);
 `;

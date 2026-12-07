@@ -8,12 +8,12 @@ import { maskSecret } from "../settings/service";
 import { SettingsEncryptionUnavailableError } from "../settings/store";
 import { checkFieldValue, fieldsByKey, tidyValue } from "./fields";
 import { getProvider } from "./providers";
-import { storeRecording } from "./recording";
+import { copyRecording } from "./recording";
 import { createVoiceRepository, type AgentRow, type CallDetailRow, type CallListRow, type CallRow, type VoiceRepository } from "./repository";
-import { defaultFollowUp, mergeFollowUp, readFollowUp, runFollowUp, type FollowUpInput, type FollowUpOptions } from "./followup";
+import { defaultFollowUp, isInterested, mergeFollowUp, readFollowUp, runFollowUp, type FollowUpInput, type FollowUpOptions } from "./followup";
 import type { VoiceLanguage } from "./languages";
 import { generateToken, hashToken, openSecrets, sealSecrets } from "./secrets";
-import { sha256Hex } from "./text";
+import { readPath, sha256Hex } from "./text";
 import { allowLocalVendor, postToVendor, type VendorFailure } from "./url-guard";
 import type { DispatchItem, GuideBlock, NormalizedVoiceResult, ProviderAgent, VoiceCallStatus, VoiceProvider } from "./types";
 
@@ -283,6 +283,14 @@ export interface CallDto {
   hasTranscript: boolean;
   recording: { stored: boolean; url: string; mayExpire: boolean } | null;
   errorCode: string | null;
+  /** The vendor's own call id. */
+  externalCallId: string | null;
+  sentiment: string | null;
+  /** The answer to the interest question: true, false, or null when the call has none. */
+  interested: boolean | null;
+  hasRecording: boolean;
+  /** When the vendor's copy of the recording stops working; null when unknown or when we hold our own copy. */
+  recordingExpiresAt: string | null;
   /** Short code of the language the call was asked to start in; null means the vendor's default. */
   requestedLanguage: string | null;
   updatedAt: string;
@@ -298,6 +306,19 @@ function parseExtracted(text: string | null): Record<string, unknown> | null {
   } catch {
     return null;
   }
+}
+
+/** The call's interest answer by the agent's own interest field (default `interested`): true, false, or null when the call has none. */
+function interestAnswer(row: CallListRow | CallDetailRow): boolean | null {
+  const answer = readPath(parseExtracted(row.extracted), readFollowUp(row.agent_follow_up).interestField);
+  return answer === undefined || answer === null ? null : isInterested(answer);
+}
+
+/** When the vendor's own recording link stops working, for vendors that say; null once we hold a copy. */
+function linkExpiry(row: CallListRow | CallDetailRow): string | null {
+  const days = getProvider(row.agent_provider)?.recordingLinkDays;
+  if (!days || !row.recording_url || row.recording_key) return null;
+  return new Date(Date.parse(row.started_at ?? row.requested_at) + days * 86_400_000).toISOString();
 }
 
 export function callDto(row: CallListRow | CallDetailRow): CallDto {
@@ -325,11 +346,39 @@ export function callDto(row: CallListRow | CallDetailRow): CallDto {
       ? { stored: true, url: `/v1/admin/voice/calls/${row.id}/recording`, mayExpire: false }
       : row.recording_url ? { stored: false, url: row.recording_url, mayExpire: true } : null,
     errorCode: row.error_code,
+    externalCallId: row.external_call_id,
+    sentiment: row.sentiment,
+    interested: interestAnswer(row),
+    hasRecording: row.recording_key !== null || row.recording_url !== null,
+    recordingExpiresAt: linkExpiry(row),
     requestedLanguage: row.requested_language,
     followUp: row.followup_status && row.followup_status !== "pending"
       ? { status: row.followup_status, reason: row.followup_reason, employee: row.followup_employee_id && row.followup_employee_name ? { id: row.followup_employee_id, name: row.followup_employee_name } : null }
       : null,
     updatedAt: row.updated_at,
+  };
+}
+
+export interface CallDetailDto extends CallDto {
+  /** The stored transcript; null when the agent does not keep transcripts. */
+  transcript: string | null;
+  /** What Linekeep asked the vendor to do, for a call it placed; never an address or a token. */
+  request: {
+    requestId: string | null; requestedAt: string; requestedBy: string | null; language: string | null; note: string | null;
+    dispatch: { status: "accepted" | "failed"; reason: string | null };
+  } | null;
+}
+
+export function callDetailDto(row: CallDetailRow): CallDetailDto {
+  return {
+    ...callDto(row),
+    transcript: row.transcript,
+    request: row.requested_by
+      ? {
+        requestId: row.request_id, requestedAt: row.requested_at, requestedBy: row.requested_by.replace(/^test:/, ""), language: row.requested_language,
+        note: row.request_note, dispatch: row.error_code ? { status: "failed", reason: row.error_code } : { status: "accepted", reason: null },
+      }
+      : null,
   };
 }
 
@@ -339,9 +388,9 @@ function providerAgent(row: AgentRow, secrets: Record<string, string>): Provider
   return { id: row.id, name: row.name, config: readConfig(row), secrets };
 }
 
-const baseCall = (now: string): Pick<CallRow, "created_at" | "updated_at" | "started_at" | "duration_seconds" | "summary" | "outcome" | "language" | "extracted" | "qa_score" | "transcript" | "recording_url" | "recording_key" | "error_code" | "requested_language" | "external_call_id" | "followup_done_at" | "followup_status" | "followup_reason" | "followup_employee_id"> => ({
-  created_at: now, updated_at: now, started_at: null, duration_seconds: null, summary: null, outcome: null, language: null, extracted: null,
-  qa_score: null, transcript: null, recording_url: null, recording_key: null, error_code: null, requested_language: null, external_call_id: null,
+const baseCall = (now: string): Pick<CallRow, "created_at" | "updated_at" | "started_at" | "duration_seconds" | "summary" | "outcome" | "language" | "sentiment" | "extracted" | "qa_score" | "transcript" | "recording_url" | "recording_key" | "error_code" | "requested_language" | "request_note" | "external_call_id" | "followup_done_at" | "followup_status" | "followup_reason" | "followup_employee_id"> => ({
+  created_at: now, updated_at: now, started_at: null, duration_seconds: null, summary: null, outcome: null, language: null, sentiment: null, extracted: null,
+  qa_score: null, transcript: null, recording_url: null, recording_key: null, error_code: null, requested_language: null, request_note: null, external_call_id: null,
   followup_done_at: null, followup_status: null, followup_reason: null, followup_employee_id: null,
 });
 
@@ -405,7 +454,7 @@ export async function requestCalls(
     await repository.insertCalls(eligible.map(({ customer, requestId }) => ({
       ...baseCall(stamp), id: `vcl_${crypto.randomUUID()}`, agent_id: row.id, customer_id: customer.id, direction: "placed" as const,
       phone: normalizePhone(customer.phone)!.phone, request_id: requestId, status: "queued" as const, requested_by: input.requestedBy, requested_at: stamp,
-      requested_language: input.language?.code ?? null,
+      requested_language: input.language?.code ?? null, request_note: input.note,
     })));
     const handlers = provider.usesHandlers?.(providerAgent(row, {})) ? await repository.handlersFor(eligible.map((entry) => entry.customer.id)) : new Map();
     const items: DispatchItem[] = eligible.map(({ customer, requestId }) => ({ requestId, customer, handler: handlers.get(customer.id) ?? null, note: input.note, language: input.language }));
@@ -489,7 +538,7 @@ export async function ingestResults(
         ...existing, customer_id: customerId ?? existing.customer_id, phone: existing.phone ?? phone?.phone ?? null,
         external_call_id: existing.external_call_id ?? result.externalCallId, status,
         started_at: result.startedAt ?? existing.started_at, duration_seconds: result.durationSeconds ?? existing.duration_seconds,
-        summary: result.summary ?? existing.summary, outcome: result.outcome ?? existing.outcome, language: result.language ?? existing.language,
+        summary: result.summary ?? existing.summary, outcome: result.outcome ?? existing.outcome, language: result.language ?? existing.language, sentiment: result.sentiment ?? existing.sentiment,
         extracted: Object.keys(result.extracted).length > 0 ? JSON.stringify(result.extracted) : existing.extracted,
         qa_score: result.qaScore ?? existing.qa_score,
         transcript: agent.store_transcripts === 1 ? result.transcript ?? existing.transcript : existing.transcript,
@@ -499,7 +548,7 @@ export async function ingestResults(
       : {
         ...baseCall(stamp), id: `vcl_${crypto.randomUUID()}`, agent_id: agent.id, customer_id: customerId, direction: result.direction, phone: phone?.phone ?? null,
         request_id: requestId, external_call_id: result.externalCallId, status, requested_by: null, requested_at: result.startedAt ?? stamp,
-        started_at: result.startedAt, duration_seconds: result.durationSeconds, summary: result.summary, outcome: result.outcome, language: result.language,
+        started_at: result.startedAt, duration_seconds: result.durationSeconds, summary: result.summary, outcome: result.outcome, language: result.language, sentiment: result.sentiment,
         extracted: Object.keys(result.extracted).length > 0 ? JSON.stringify(result.extracted) : null, qa_score: result.qaScore,
         transcript: agent.store_transcripts === 1 ? result.transcript : null, recording_url: result.recordingUrl,
       };
@@ -511,7 +560,7 @@ export async function ingestResults(
         details: { agent: agent.name, status: saved.status, ...(saved.outcome && labelPattern.test(saved.outcome) ? { outcome: saved.outcome } : {}) },
       });
     }
-    if (agent.store_recordings === 1 && saved.recording_url && !saved.recording_key) await after(storeRecording(env, saved.id, saved.recording_url));
+    if (agent.store_recordings === 1 && saved.recording_url && !saved.recording_key) await after(copyRecording(env, saved.id));
     await runFollowUp(env, repository, agent, saved, { whatsapp: deps.whatsapp, after, events, now });
   }
   await repository.touchResult(agent.id, stamp);

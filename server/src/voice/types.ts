@@ -92,6 +92,7 @@ export interface NormalizedVoiceResult {
   transcript: string | null;
   recordingUrl: string | null;
   language: string | null;
+  sentiment: string | null;
 }
 
 export type ParseOutcome =
@@ -113,6 +114,8 @@ export interface VoiceProvider {
   /** Numbered instructions for the administrator, shown next to the form. */
   setupSteps: string[];
   supportsTest: boolean;
+  /** How many days the vendor keeps a recording link usable; absent when unknown. */
+  recordingLinkDays?: number;
   /** Cross-field checks after every field passed its own; returns [field key, reason] or null. */
   validate?(values: Record<string, string>): [string, string] | null;
   /** True when the dispatch uses the handler's name or number, so the server looks it up. */

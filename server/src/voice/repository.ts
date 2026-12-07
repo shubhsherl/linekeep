@@ -1,3 +1,4 @@
+import { likeEscape } from "../data/activity";
 import type { VoiceCallStatus, VoiceDirection } from "./types";
 
 export interface AgentRow {
@@ -44,6 +45,10 @@ export interface CallRow {
   error_code: string | null;
   /** The short code of the language the call was asked to start in; null means the vendor's default. */
   requested_language: string | null;
+  /** The note typed in Call with AI, for the call's detail. */
+  request_note: string | null;
+  /** The vendor's sentiment word, lower case. */
+  sentiment: string | null;
   /** Set once, by a guarded update, when the interested follow-up ran for this call; never written by `saveCall`. */
   followup_done_at: string | null;
   followup_status: string | null;
@@ -54,8 +59,9 @@ export interface CallRow {
 }
 
 /** A call row for the lists: the transcript itself is left out, and the names of the agent and the customer are joined in. */
-export type CallListRow = Omit<CallRow, "transcript"> & { has_transcript: number; agent_name: string; customer_name: string | null; followup_employee_name: string | null };
-export type CallDetailRow = CallRow & { agent_name: string; customer_name: string | null; followup_employee_name: string | null };
+interface CallJoined { agent_name: string; agent_provider: string; agent_follow_up: string | null; customer_name: string | null; followup_employee_name: string | null }
+export type CallListRow = Omit<CallRow, "transcript"> & CallJoined & { has_transcript: number };
+export type CallDetailRow = CallRow & CallJoined;
 
 export interface CallCursor { at: string; id: string }
 
@@ -67,13 +73,19 @@ export interface CallFilter {
   /** UTC bounds, [start, end). */
   start?: string;
   end?: string;
+  outcome?: string;
+  /** A literal text searched in the customer's name, the phone and the business name answer. */
+  q?: string;
+  interested?: boolean;
+  hasRecording?: boolean;
+  hasTranscript?: boolean;
 }
 
 const listColumns = `c.id, c.agent_id, c.customer_id, c.direction, c.phone, c.request_id, c.external_call_id, c.status, c.requested_by,
-  c.requested_at, c.started_at, c.duration_seconds, c.summary, c.outcome, c.language, c.extracted, c.qa_score,
-  c.transcript IS NOT NULL AS has_transcript, c.recording_url, c.recording_key, c.error_code, c.requested_language, c.created_at, c.updated_at,
+  c.requested_at, c.started_at, c.duration_seconds, c.summary, c.outcome, c.language, c.sentiment, c.extracted, c.qa_score,
+  c.transcript IS NOT NULL AS has_transcript, c.recording_url, c.recording_key, c.error_code, c.requested_language, c.request_note, c.created_at, c.updated_at,
   c.followup_done_at, c.followup_status, c.followup_reason, c.followup_employee_id, fe.name AS followup_employee_name,
-  a.name AS agent_name, cu.name AS customer_name`;
+  a.name AS agent_name, a.provider AS agent_provider, a.interested_follow_up AS agent_follow_up, cu.name AS customer_name`;
 const from = `FROM voice_calls c JOIN voice_agents a ON a.id = c.agent_id LEFT JOIN customers cu ON cu.id = c.customer_id
   LEFT JOIN employees fe ON fe.id = c.followup_employee_id`;
 
@@ -81,8 +93,37 @@ const from = `FROM voice_calls c JOIN voice_agents a ON a.id = c.agent_id LEFT J
 export const cursorKey = (agentId: string) => `voice.rr.${agentId}`;
 
 const callColumns = ["id", "agent_id", "customer_id", "direction", "phone", "request_id", "external_call_id", "status", "requested_by", "requested_at",
-  "started_at", "duration_seconds", "summary", "outcome", "language", "extracted", "qa_score", "transcript", "recording_url", "recording_key",
-  "error_code", "requested_language", "created_at", "updated_at"] as const;
+  "started_at", "duration_seconds", "summary", "outcome", "language", "sentiment", "extracted", "qa_score", "transcript", "recording_url", "recording_key",
+  "error_code", "requested_language", "request_note", "created_at", "updated_at"] as const;
+
+// The interest answer of a call: the agent's configured interest field when it has one (a plain dotted name), else `interested`.
+const interestPath = `('$.' || CASE WHEN COALESCE(json_extract(a.interested_follow_up, '$.interestField'), 'interested') GLOB '*[^A-Za-z0-9_.]*'
+  THEN 'interested' ELSE COALESCE(json_extract(a.interested_follow_up, '$.interestField'), 'interested') END)`;
+const truthy = (path: string) => `(json_type(c.extracted, ${path}) = 'true' OR (json_type(c.extracted, ${path}) = 'text'
+  AND lower(trim(json_extract(c.extracted, ${path}))) IN ('yes', 'true', 'interested', 'haan', 'हाँ', 'हां')))`;
+const interestedSql = truthy(interestPath);
+
+function whereOf(filter: CallFilter, cursor?: CallCursor): { clause: string; bindings: (string | number)[] } {
+  const conditions: string[] = [];
+  const bindings: (string | number)[] = [];
+  if (filter.agentId) { conditions.push("c.agent_id = ?"); bindings.push(filter.agentId); }
+  if (filter.customerId) { conditions.push("c.customer_id = ?"); bindings.push(filter.customerId); }
+  if (filter.status) { conditions.push("c.status = ?"); bindings.push(filter.status); }
+  if (filter.direction) { conditions.push("c.direction = ?"); bindings.push(filter.direction); }
+  if (filter.start) { conditions.push("c.requested_at >= ?"); bindings.push(filter.start); }
+  if (filter.end) { conditions.push("c.requested_at < ?"); bindings.push(filter.end); }
+  if (filter.outcome) { conditions.push("c.outcome = ?"); bindings.push(filter.outcome); }
+  if (filter.q) {
+    const pattern = `%${likeEscape(filter.q)}%`;
+    conditions.push(`(cu.name LIKE ? ESCAPE '\\' OR c.phone LIKE ? ESCAPE '\\' OR json_extract(c.extracted, '$.business_name') LIKE ? ESCAPE '\\')`);
+    bindings.push(pattern, pattern, pattern);
+  }
+  if (filter.interested) conditions.push(interestedSql);
+  if (filter.hasRecording) conditions.push("(c.recording_key IS NOT NULL OR c.recording_url IS NOT NULL)");
+  if (filter.hasTranscript) conditions.push("c.transcript IS NOT NULL");
+  if (cursor) { conditions.push("(c.requested_at, c.id) < (?, ?)"); bindings.push(cursor.at, cursor.id); }
+  return { clause: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", bindings };
+}
 
 const WINDOW_MS = 60_000;
 
@@ -181,10 +222,10 @@ export function createVoiceRepository(db: D1Database) {
     async saveCall(row: CallRow): Promise<void> {
       await db.prepare(
         `UPDATE voice_calls SET customer_id = ?, direction = ?, phone = ?, request_id = ?, external_call_id = ?, status = ?, started_at = ?,
-          duration_seconds = ?, summary = ?, outcome = ?, language = ?, extracted = ?, qa_score = ?, transcript = ?, recording_url = ?,
+          duration_seconds = ?, summary = ?, outcome = ?, language = ?, sentiment = ?, extracted = ?, qa_score = ?, transcript = ?, recording_url = ?,
           error_code = ?, updated_at = ? WHERE id = ?`,
       ).bind(row.customer_id, row.direction, row.phone, row.request_id, row.external_call_id, row.status, row.started_at,
-        row.duration_seconds, row.summary, row.outcome, row.language, row.extracted, row.qa_score, row.transcript, row.recording_url,
+        row.duration_seconds, row.summary, row.outcome, row.language, row.sentiment, row.extracted, row.qa_score, row.transcript, row.recording_url,
         row.error_code, row.updated_at, row.id).run();
     },
     async markFailed(agentId: string, requestIds: string[], code: string, now: string): Promise<void> {
@@ -213,28 +254,54 @@ export function createVoiceRepository(db: D1Database) {
       return null;
     },
     async getCall(id: string): Promise<CallDetailRow | null> {
-      return db.prepare(`SELECT c.*, a.name AS agent_name, cu.name AS customer_name ${from} WHERE c.id = ?`).bind(id).first<CallDetailRow>();
+      return db.prepare(
+        `SELECT c.*, a.name AS agent_name, a.provider AS agent_provider, a.interested_follow_up AS agent_follow_up, cu.name AS customer_name,
+          fe.name AS followup_employee_name ${from} WHERE c.id = ?`,
+      ).bind(id).first<CallDetailRow>();
     },
     async setRecordingKey(id: string, key: string): Promise<void> {
       await db.prepare("UPDATE voice_calls SET recording_key = ? WHERE id = ?").bind(key, id).run();
     },
     async listCalls(filter: CallFilter, input: { cursor?: CallCursor; limit: number }): Promise<{ items: CallListRow[]; nextCursor: CallCursor | null }> {
-      const conditions: string[] = [];
-      const bindings: (string | number)[] = [];
-      if (filter.agentId) { conditions.push("c.agent_id = ?"); bindings.push(filter.agentId); }
-      if (filter.customerId) { conditions.push("c.customer_id = ?"); bindings.push(filter.customerId); }
-      if (filter.status) { conditions.push("c.status = ?"); bindings.push(filter.status); }
-      if (filter.direction) { conditions.push("c.direction = ?"); bindings.push(filter.direction); }
-      if (filter.start) { conditions.push("c.requested_at >= ?"); bindings.push(filter.start); }
-      if (filter.end) { conditions.push("c.requested_at < ?"); bindings.push(filter.end); }
-      if (input.cursor) { conditions.push("(c.requested_at, c.id) < (?, ?)"); bindings.push(input.cursor.at, input.cursor.id); }
+      const { clause, bindings } = whereOf(filter, input.cursor);
       const rows = await db.prepare(
-        `SELECT ${listColumns} ${from} ${conditions.length ? `WHERE ${conditions.join(" AND ")}` : ""} ORDER BY c.requested_at DESC, c.id DESC LIMIT ?`,
+        `SELECT ${listColumns} ${from} ${clause} ORDER BY c.requested_at DESC, c.id DESC LIMIT ?`,
       ).bind(...bindings, input.limit + 1).all<CallListRow>();
       const more = rows.results.length > input.limit;
       const page = more ? rows.results.slice(0, input.limit) : rows.results;
       const last = page.at(-1);
       return { items: page, nextCursor: more && last ? { at: last.requested_at, id: last.id } : null };
+    },
+    /** Totals over the filtered calls; the caller bounds the range so the scan stays small. */
+    async callStats(filter: CallFilter): Promise<{ total: number; connected: number; avgDurationSeconds: number | null; interested: number; callbacks: number }> {
+      const { clause, bindings } = whereOf(filter);
+      const row = await db.prepare(
+        `SELECT COUNT(*) AS total, COALESCE(SUM(c.status = 'completed'), 0) AS connected,
+          AVG(CASE WHEN c.status = 'completed' AND c.duration_seconds > 0 THEN c.duration_seconds END) AS avg_duration,
+          COALESCE(SUM(${interestedSql}), 0) AS interested, COALESCE(SUM(${truthy("'$.callback_requested'")}), 0) AS callbacks
+          ${from} ${clause}`,
+      ).bind(...bindings).first<{ total: number; connected: number; avg_duration: number | null; interested: number; callbacks: number }>();
+      return {
+        total: row?.total ?? 0, connected: row?.connected ?? 0, avgDurationSeconds: row?.avg_duration === null || row?.avg_duration === undefined ? null : Math.round(row.avg_duration),
+        interested: row?.interested ?? 0, callbacks: row?.callbacks ?? 0,
+      };
+    },
+    /** The outcomes seen in the filtered calls (ignoring an outcome filter itself), most common first. */
+    async outcomeCounts(filter: CallFilter): Promise<{ value: string; count: number }[]> {
+      const { clause, bindings } = whereOf({ ...filter, outcome: undefined });
+      const rows = await db.prepare(
+        `SELECT c.outcome AS value, COUNT(*) AS count ${from} ${clause ? `${clause} AND` : "WHERE"} c.outcome IS NOT NULL GROUP BY c.outcome ORDER BY count DESC, value LIMIT 30`,
+      ).bind(...bindings).all<{ value: string; count: number }>();
+      return rows.results;
+    },
+    /** Calls whose vendor recording link has not been copied yet, for agents set to keep copies; a few at random so one stuck link cannot starve the rest. */
+    async pendingRecordings(since: string, limit: number): Promise<string[]> {
+      const rows = await db.prepare(
+        `SELECT c.id FROM voice_calls c JOIN voice_agents a ON a.id = c.agent_id
+          WHERE c.recording_url IS NOT NULL AND c.recording_key IS NULL AND c.requested_at >= ? AND a.store_recordings = 1 AND a.archived_at IS NULL
+          ORDER BY random() LIMIT ?`,
+      ).bind(since, limit).all<{ id: string }>();
+      return rows.results.map((row) => row.id);
     },
 
     // ---- interested follow-up ----

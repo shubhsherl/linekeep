@@ -19,6 +19,7 @@ export const adminHtml = `<!doctype html>
     <a id="call-history-tab" role="tab" href="#call-history" aria-controls="call-history-panel" aria-selected="true">Call history</a>
     <a id="analytics-tab" role="tab" href="#analytics" aria-controls="analytics-panel" aria-selected="false" tabindex="-1">Call analytics</a>
     <a id="customers-tab" role="tab" href="#customers" aria-controls="customers-panel" aria-selected="false" tabindex="-1">Customers</a>
+    <a id="ai-calls-tab" role="tab" href="#ai-calls" aria-controls="ai-calls-panel" aria-selected="false" tabindex="-1">AI calls</a>
     <a id="whatsapp-tab" role="tab" href="#whatsapp" aria-controls="whatsapp-panel" aria-selected="false" tabindex="-1">WhatsApp<span id="whatsapp-unread" class="tab-badge" hidden><span id="whatsapp-unread-count" aria-hidden="true"></span><span id="whatsapp-unread-text" class="sr-only"></span></span></a>
     <a id="employees-tab" role="tab" href="#employees" aria-controls="employees-panel" aria-selected="false" tabindex="-1">Employees</a>
     <a id="activity-tab" role="tab" href="#activity" aria-controls="activity-panel" aria-selected="false" tabindex="-1">Activity</a>
@@ -166,7 +167,7 @@ export const adminHtml = `<!doctype html>
     <section id="customers-panel" role="tabpanel" aria-labelledby="customers-tab" hidden>
       <div id="customers-browse">
         <section class="panel filters" aria-labelledby="customers-heading">
-          <div class="section-heading"><div><h2 id="customers-heading" tabindex="-1">Customers</h2></div><div class="actions"><button id="customers-aicalls" class="secondary" type="button">AI calls</button><button id="customer-bulk" class="secondary" type="button">Bulk add</button><button id="customer-add" type="button">Add customer</button></div></div>
+          <div class="section-heading"><div><h2 id="customers-heading" tabindex="-1">Customers</h2></div><div class="actions"><button id="customer-bulk" class="secondary" type="button">Bulk add</button><button id="customer-add" type="button">Add customer</button></div></div>
           <p class="hint">Only name and phone are required. Search matches names, phone digits and email addresses as literal text. Only the employees listed as handling a customer see it in the Linekeep app.</p>
           <form id="customers-form">
             <div class="filter-grid">
@@ -188,25 +189,6 @@ export const adminHtml = `<!doctype html>
           <div class="pagination"><button id="customers-more" class="secondary" type="button" hidden>Load more customers</button></div>
         </section>
       </div>
-      <section id="aicalls-view" class="panel" aria-labelledby="aicalls-heading" hidden>
-        <div class="section-heading"><div><h2 id="aicalls-heading" tabindex="-1">AI calls</h2></div>
-          <div class="actions"><button id="aicalls-refresh" class="secondary" type="button">Refresh</button><button id="aicalls-back" class="secondary" type="button">Back to customers</button></div></div>
-        <p class="hint">Every call placed or received by your AI voice agents, newest first. Dates are India time (IST) when filtering.</p>
-        <form id="aicalls-form" novalidate>
-          <div class="filter-grid">
-            <label>Agent<select name="agentId"><option value="">All agents</option></select></label>
-            <label>Status<select name="status"><option value="">Any status</option><option value="queued">Waiting for the vendor</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="no_answer">No answer</option><option value="busy">Busy</option><option value="other">Other</option></select></label>
-            <label>Direction<select name="direction"><option value="">Placed and received</option><option value="placed">Placed</option><option value="received">Received</option></select></label>
-            <label class="date-filter">From (IST)<input name="from" type="date"></label>
-            <label class="date-filter">To (IST)<input name="to" type="date"></label>
-          </div>
-          <div class="form-footer"><span></span><div class="actions"><button type="reset" class="secondary">Clear filters</button></div></div>
-          <p id="aicalls-filter-error" class="error-text" role="alert" hidden></p>
-        </form>
-        <p id="aicalls-status" role="status" aria-live="polite" aria-atomic="true"></p>
-        <ul id="aicalls-list" class="ai-calls"></ul>
-        <div class="pagination"><button id="aicalls-more" class="secondary" type="button" hidden>Load more AI calls</button></div>
-      </section>
       <section id="customer-detail" class="panel" aria-labelledby="customer-detail-heading" hidden>
         <div class="section-heading"><div><h2 id="customer-detail-heading" tabindex="-1"></h2></div>
           <div class="actions"><button id="customer-detail-refresh" class="secondary" type="button">Refresh</button><button id="customer-detail-back" class="secondary" type="button">Back to customers</button></div></div>
@@ -236,6 +218,66 @@ export const adminHtml = `<!doctype html>
           <div class="pagination"><button id="customer-ai-more" class="secondary" type="button" hidden>Load more AI calls</button></div>
         </section>
       </section>
+    </section>
+    <section id="ai-calls-panel" role="tabpanel" aria-labelledby="ai-calls-tab" hidden>
+      <section id="aic-empty" class="panel empty-state" aria-labelledby="aic-empty-heading" hidden>
+        <h2 id="aic-empty-heading" tabindex="-1">No voice agents yet</h2>
+        <p>Connect an AI voice agent to place calls with Call with AI on a customer; every call it places or receives is listed here.</p>
+        <p><a id="aic-config-link" class="button" href="#config">Open Config &gt; Voice agents</a></p>
+      </section>
+      <div id="aic-main">
+        <div id="aic-list-view">
+          <section class="panel filters" aria-labelledby="aic-heading">
+            <div class="section-heading"><div><h2 id="aic-heading" tabindex="-1">AI calls</h2></div>
+              <div class="actions"><a id="aic-export" class="button secondary" href="/v1/admin/voice/calls/export" download>Export CSV</a><button id="aic-refresh" class="secondary" type="button">Refresh</button></div></div>
+            <p class="hint">Every call your AI voice agents placed or received, newest first, with what was sent, what came back, transcripts and recordings. Dates and times are India time (IST). Stored transcripts and recordings can contain personal information and are visible to administrators only.</p>
+            <div id="aic-presets" class="preset-row" role="group" aria-label="Quick date ranges">
+              <button class="secondary chip" type="button" data-preset="today" aria-pressed="false">Today</button>
+              <button class="secondary chip" type="button" data-preset="yesterday" aria-pressed="false">Yesterday</button>
+              <button class="secondary chip" type="button" data-preset="7" aria-pressed="false">Last 7 days</button>
+              <button class="secondary chip" type="button" data-preset="30" aria-pressed="false">Last 30 days</button>
+            </div>
+            <form id="aic-form" novalidate>
+              <div class="filter-grid">
+                <label class="wide">Search<input name="q" type="search" placeholder="Customer, phone or business name" maxlength="100" autocomplete="off"></label>
+                <label>Agent<select name="agentId"><option value="">All agents</option></select></label>
+                <label>Status<select name="status"><option value="">Any status</option><option value="queued">Waiting for the vendor</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="failed">Failed</option><option value="no_answer">No answer</option><option value="busy">Busy</option><option value="other">Other</option></select></label>
+                <label>Direction<select name="direction"><option value="">Placed and received</option><option value="placed">Placed</option><option value="received">Received</option></select></label>
+                <label>Outcome<select name="outcome"><option value="">Any outcome</option></select></label>
+                <label class="date-filter">From (IST)<input name="from" type="date"></label>
+                <label class="date-filter">To (IST)<input name="to" type="date"></label>
+              </div>
+              <div class="form-footer"><div id="aic-flags" class="preset-row" role="group" aria-label="More filters">
+                  <button class="secondary chip" type="button" data-flag="interested" aria-pressed="false">Interested only</button>
+                  <button class="secondary chip" type="button" data-flag="hasRecording" aria-pressed="false">Has recording</button>
+                  <button class="secondary chip" type="button" data-flag="hasTranscript" aria-pressed="false">Has transcript</button>
+                </div>
+                <div class="actions"><button id="aic-clear" type="reset" class="secondary">Clear filters</button></div></div>
+              <p id="aic-filter-error" class="error-text" role="alert" hidden></p>
+            </form>
+          </section>
+          <div id="aic-kpis" class="kpi-grid" aria-label="Totals for the filtered calls"></div>
+          <section id="aic-results" aria-labelledby="aic-results-heading" aria-busy="false">
+            <div class="results-heading"><h2 id="aic-results-heading">Calls</h2></div>
+            <p id="aic-status" role="status" aria-live="polite" aria-atomic="true"></p>
+            <p id="aic-error" class="notice error" role="alert" hidden></p>
+            <div class="table-wrap" role="region" aria-labelledby="aic-results-heading" tabindex="0">
+              <table id="aic-table" class="aic-table">
+                <thead><tr><th scope="col">Time (IST)</th><th scope="col">Direction</th><th scope="col">Customer</th><th scope="col">Agent</th><th scope="col">Status</th><th scope="col">Duration</th><th scope="col">Outcome</th><th scope="col">Interested</th><th scope="col">Follow-up</th><th scope="col">Media</th></tr></thead>
+                <tbody id="aic-rows"></tbody>
+              </table>
+            </div>
+            <div class="pagination"><button id="aic-more" class="secondary" type="button" hidden>Load more calls</button></div>
+          </section>
+        </div>
+        <section id="aic-detail" class="panel" aria-labelledby="aic-detail-heading" hidden>
+          <div class="section-heading"><div><h2 id="aic-detail-heading" tabindex="-1">AI call</h2></div>
+            <div class="actions"><button id="aic-detail-refresh" class="secondary" type="button">Refresh</button><button id="aic-detail-back" class="secondary" type="button">Back to AI calls</button></div></div>
+          <p id="aic-detail-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <p id="aic-detail-error" class="error-text" role="alert" hidden></p>
+          <div id="aic-detail-body"></div>
+        </section>
+      </div>
     </section>
     <section id="whatsapp-panel" role="tabpanel" aria-labelledby="whatsapp-tab" hidden>
       <div id="chat-layout" class="wa wa-app" data-view="list">

@@ -7,6 +7,7 @@ import { purgeStaleAttachments } from "./retention/attachments";
 import { jobKeys } from "./settings/fields";
 import { readJob, writeJob } from "./settings/jobs";
 import { applySettings, loadSettings } from "./settings/service";
+import { retryPendingRecordings } from "./voice/recording";
 
 import type { Env } from "./env";
 
@@ -60,6 +61,13 @@ export default {
       }
     } catch {
       failures.push(new Error("Activity log retention failed"));
+    }
+    try {
+      // Vendor recordings that could not be copied yet (a fresh one answers 404 for a minute) are retried for a week.
+      const result = await retryPendingRecordings(env, new Date(controller.scheduledTime));
+      if (result.tried > 0) console.log(JSON.stringify({ job: "voice-recording-copy", ...result }));
+    } catch {
+      failures.push(new Error("Voice recording copy failed"));
     }
     if (failures.length) throw failures[0];
   },

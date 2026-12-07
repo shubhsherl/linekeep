@@ -1,5 +1,6 @@
 import { communityReleasesUrl } from "../modules/app-download/community-build";
 import { voiceClientJavaScript } from "./voice-client";
+import { aiCallsClientJavaScript } from "./aicalls-client";
 
 export const clientJavaScript = String.raw`(() => {
   'use strict';
@@ -6406,7 +6407,7 @@ export const clientJavaScript = String.raw`(() => {
   const PUSH_PACKAGE = 'com.microorganics.calltracker';
   function whatsappAvailable() { return features.customers && features.whatsapp; }
   function tabAvailable(name) {
-    if (name === 'customers') return features.customers;
+    if (name === 'customers' || name === 'ai-calls') return features.customers;
     if (name === 'whatsapp') return whatsappAvailable();
     return true;
   }
@@ -6420,11 +6421,10 @@ export const clientJavaScript = String.raw`(() => {
     if (name === 'voice') voiceLoad();
   }
   function applyFeatures() {
-    for (const name of ['customers', 'whatsapp']) byId(name + '-tab').hidden = !tabAvailable(name);
+    for (const name of ['customers', 'ai-calls', 'whatsapp']) byId(name + '-tab').hidden = !tabAvailable(name);
     document.body.dataset.customers = features.customers ? 'on' : 'off';
     byId('config-nav-whatsapp').hidden = !whatsappAvailable();
     byId('config-nav-voice').hidden = !features.customers;
-    byId('customers-aicalls').hidden = !features.customers;
     if (!features.customers && !byId('config-section-voice').hidden) selectConfigSection('features', false);
     byId('tplimg-panel').hidden = !whatsappAvailable();
     byId('tplcache-panel').hidden = !whatsappAvailable();
@@ -7500,6 +7500,8 @@ export const clientJavaScript = String.raw`(() => {
       }
       case 'voice/call_completed': return ['AI call ' + (actLookup(VOICE_STATUS, d.status) || 'ended').toLowerCase() + (actText(d.agent) ? ' (' + d.agent + ')' : '')].concat(withCustomer);
       case 'voice/followup': return ['AI call follow-up' + (actText(d.agent) ? ' (' + d.agent + ')' : '') + ': ' + (d.assigned === true ? 'assigned an employee' + (d.template === true ? ' and sent the intro message' : ', intro message not sent') : 'nobody assigned (' + actHuman(actText(d.reason) || 'skipped').toLowerCase() + ')')].concat(withCustomer);
+      case 'voice/transcript_viewed': return ['opened the transcript of an AI call' + (actText(d.agent) ? ' (' + d.agent + ')' : '')].concat(withCustomer);
+      case 'voice/recording_played': return ['played the recording of an AI call' + (actText(d.agent) ? ' (' + d.agent + ')' : '')].concat(withCustomer);
       default: return [actText(item.action).replace(/_/g, ' ')];
     }
   }
@@ -7744,6 +7746,7 @@ export const clientJavaScript = String.raw`(() => {
   }
 
 ${voiceClientJavaScript}
+${aiCallsClientJavaScript}
   function enterConfig() {
     settingsState.importedNote = '';
     loadSettings();
@@ -7759,17 +7762,18 @@ ${voiceClientJavaScript}
   }
   let employeesLoaded = false;
   let activeTab = null;
-  const tabNames = ['call-history', 'analytics', 'customers', 'whatsapp', 'employees', 'activity', 'config'];
-  const tabTitles = { 'call-history': 'Call history', analytics: 'Call analytics', customers: 'Customers', whatsapp: 'WhatsApp chats', employees: 'Employees', activity: 'Activity', config: 'Config' };
-  const tabDescriptions = { 'call-history': 'Calls and recordings, together.', analytics: 'Call volume, talk time, connect rates and busy hours across your team.', customers: 'Customers, who handles them, and their chats and calls.', whatsapp: 'Stored WhatsApp conversations with customers.', employees: 'Manage people, enrolled devices and handovers.', activity: 'Who signed in, synced, messaged and changed what, newest first.', config: 'Features, WhatsApp, daily email, push notifications, AI voice agents, the Android app and automatic replies.' };
+  const tabNames = ['call-history', 'analytics', 'customers', 'ai-calls', 'whatsapp', 'employees', 'activity', 'config'];
+  const tabTitles = { 'call-history': 'Call history', analytics: 'Call analytics', customers: 'Customers', 'ai-calls': 'AI calls', whatsapp: 'WhatsApp chats', employees: 'Employees', activity: 'Activity', config: 'Config' };
+  const tabDescriptions = { 'call-history': 'Calls and recordings, together.', analytics: 'Call volume, talk time, connect rates and busy hours across your team.', customers: 'Customers, who handles them, and their chats and calls.', 'ai-calls': 'Every call your AI voice agents placed or received: what was sent, what came back, transcripts and recordings.', whatsapp: 'Stored WhatsApp conversations with customers.', employees: 'Manage people, enrolled devices and handovers.', activity: 'Who signed in, synced, messaged and changed what, newest first.', config: 'Features, WhatsApp, daily email, push notifications, AI voice agents, the Android app and automatic replies.' };
   function showTab() {
-    const hashTab = location.hash.slice(1).split('?')[0];
+    const hashTab = location.hash.slice(1).split(/[?/]/)[0];
     const selected = tabNames.includes(hashTab) && tabAvailable(hashTab) ? hashTab : 'call-history';
     if (selected !== activeTab) {
       closePlayer();
       if (activeTab === 'config') { settingsState.generatedToken = ''; voiceState.reveal = null; }
       if (activeTab === 'call-history') cancelCallHistory();
       if (activeTab === 'analytics') cancelAnalytics();
+      if (activeTab === 'ai-calls') aiTabClose();
       if (invitationExpiresAt || invitationPending) clearInvitation('The displayed code was cleared when leaving this view. Invitation history remains available.');
       if (selected === 'call-history') loadCallHistory();
     }
@@ -7789,6 +7793,7 @@ ${voiceClientJavaScript}
     byId('page-title').textContent = title;
     byId('page-description').textContent = tabDescriptions[selected];
     if (selected === 'analytics') openAnalytics(entering);
+    if (selected === 'ai-calls') aiTabOpen(entering);
     if (selected === 'activity') openActivity(entering);
     if (selected === 'employees' && !employeesLoaded) {
       employeesLoaded = true;
