@@ -1425,6 +1425,8 @@ export const clientJavaScript = String.raw`(() => {
     else if (form.get('employeeId')) params.set('employeeId', String(form.get('employeeId')));
     const state = String(form.get('state') || '').trim();
     if (state) params.set('state', state);
+    const source = String(form.get('source') || '').trim();
+    if (source) params.set('source', source);
     return { path: '/customers', params };
   }
   function renderCustomer(customer) {

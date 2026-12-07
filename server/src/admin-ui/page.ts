@@ -174,6 +174,7 @@ export const adminHtml = `<!doctype html>
               <label class="wide">Search<input name="q" type="search" placeholder="Name, phone or email" maxlength="200" autocomplete="off"></label>
               <label>Handling employee<select id="customers-employee" name="employeeId"><option value="">All employees</option></select></label>
               <label>State<input name="state" type="search" maxlength="120" autocomplete="off"></label>
+              <label>Source<input name="source" type="search" maxlength="120" autocomplete="off" placeholder="e.g. medicineindia"></label>
               <label class="checkbox-filter"><input id="customers-unassigned" name="unassigned" type="checkbox" value="true">Unassigned only</label>
             </div>
             <div class="form-footer"><p class="hint">Results update as you type. Choosing Unassigned only ignores the employee filter.</p>
