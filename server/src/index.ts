@@ -4,6 +4,9 @@ import { purgeExpiredRecordings, retentionDays } from "./retention/recordings";
 import { purgeExpiredAnalyticsCache } from "./data/analytics";
 import { purgeExpiredActivity } from "./retention/activity";
 import { purgeStaleAttachments } from "./retention/attachments";
+import { createNotificationsRepository } from "./data/notifications";
+import { processDueScheduledActions } from "./modules/scheduler";
+import { evaluateAutomationRules } from "./modules/automation";
 import { jobKeys } from "./settings/fields";
 import { readJob, writeJob } from "./settings/jobs";
 import { applySettings, loadSettings } from "./settings/service";
@@ -16,11 +19,26 @@ const app = createApp();
 export default {
   fetch: app.fetch,
   async scheduled(controller: ScheduledController, deployment: Env) {
-    // The cron fires every 30 minutes; each job decides whether it is due. Settings saved in the dashboard
-    // override the deployment variables here exactly as they do for requests.
+    // Two cron schedules share this handler: "*/5 * * * *" runs only the scheduler/automation jobs below (they
+    // need a tight polling interval); "*/30 * * * *" keeps running every job that follows, unchanged, plus the
+    // notifications retention purge (daily-gated, so either schedule works - it lives on the slower one).
     const env = applySettings(deployment, await loadSettings(deployment));
-    // Independent jobs: one failing must not skip the other. Rethrow afterwards so Cron Events shows the failure.
     const failures: unknown[] = [];
+    if (controller.cron === "*/5 * * * *") {
+      try {
+        await processDueScheduledActions(env);
+      } catch {
+        failures.push(new Error("Scheduled action processing failed"));
+      }
+      try {
+        await evaluateAutomationRules(env);
+      } catch {
+        failures.push(new Error("Automation rule evaluation failed"));
+      }
+      if (failures.length) throw failures[0];
+      return;
+    }
+    // Independent jobs: one failing must not skip the other. Rethrow afterwards so Cron Events shows the failure.
     try {
       await sendCallSummary(controller.scheduledTime, env);
     } catch (error) {
@@ -68,6 +86,17 @@ export default {
       if (result.tried > 0) console.log(JSON.stringify({ job: "voice-recording-copy", ...result }));
     } catch {
       failures.push(new Error("Voice recording copy failed"));
+    }
+    try {
+      // Notifications older than 90 days are removed once per IST day.
+      const today = istDate(controller.scheduledTime);
+      if ((await readJob<{ date?: unknown }>(env.DB, jobKeys.notificationsLastRun))?.date !== today) {
+        const removed = await createNotificationsRepository(env.DB).purgeOlderThan(90, new Date(controller.scheduledTime));
+        if (removed > 0) console.log(JSON.stringify({ job: "notifications-retention", removed }));
+        await writeJob(env, jobKeys.notificationsLastRun, { date: today });
+      }
+    } catch {
+      failures.push(new Error("Notifications retention failed"));
     }
     if (failures.length) throw failures[0];
   },

@@ -1435,9 +1435,16 @@ export const clientJavaScript = String.raw`(() => {
     row.dataset.customerId = customer.id;
     const identity = element('div', undefined, 'caller-cell');
     const nameHeading = element('h3');
+    const select = element('label', undefined, 'customer-select');
+    const selectBox = element('input');
+    selectBox.type = 'checkbox';
+    selectBox.checked = selectedCustomers.has(customer.id);
+    selectBox.setAttribute('aria-label', 'Select ' + customer.name);
+    selectBox.addEventListener('change', () => toggleCustomerSelection(customer, selectBox.checked));
+    select.append(selectBox);
     const nameButton = button(customer.name, () => openDrawer(customer, nameButton), 'link-button customer-open');
     nameButton.title = 'View customer';
-    nameHeading.append(nameButton);
+    nameHeading.append(select, nameButton);
     identity.append(nameHeading, element('p', customer.phone, 'muted'));
     const where = [customer.source ? 'Source: ' + customer.source : '', [customer.district, customer.state, customer.country].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
     if (where) identity.append(element('p', where, 'hint'));
@@ -1472,7 +1479,29 @@ export const clientJavaScript = String.raw`(() => {
     listId: 'customers-list', moreId: 'customers-more', statusId: 'customers-status', errorId: 'customers-error', noun: ['customer', 'customers'],
     request: customersRequest,
     render: renderCustomer,
+    beforeReset: () => { selectedCustomers.clear(); updateCustomerSelectionBar(); },
     empty: (filtered) => emptyState('No customers found', filtered ? 'Try a different search or clear the filters.' : 'Use Add customer to create the first customer, then choose who handles it.')
+  });
+  const selectedCustomers = new Map();
+  function updateCustomerSelectionBar() {
+    const count = selectedCustomers.size;
+    byId('customers-selection').hidden = count === 0;
+    byId('customers-selection-count').textContent = count ? count + ' ' + plural(count, 'customer', 'customers') + ' selected' : '';
+  }
+  function toggleCustomerSelection(customer, checked) {
+    if (checked) selectedCustomers.set(customer.id, { id: customer.id, name: customer.name, phone: customer.phone });
+    else selectedCustomers.delete(customer.id);
+    updateCustomerSelectionBar();
+  }
+  byId('customers-selection-clear').addEventListener('click', () => {
+    selectedCustomers.clear();
+    for (const box of customersListNode.querySelectorAll('.customer-select input')) box.checked = false;
+    updateCustomerSelectionBar();
+    byId('customers-heading').focus();
+  });
+  byId('customers-schedule').addEventListener('click', (event) => {
+    if (!selectedCustomers.size) return;
+    openScheduleDialog([...selectedCustomers.values()], event.currentTarget);
   });
   function applyCustomerFilters() {
     clearTimeout(customerSearchTimer);
@@ -6409,7 +6438,7 @@ export const clientJavaScript = String.raw`(() => {
   const PUSH_PACKAGE = 'com.microorganics.calltracker';
   function whatsappAvailable() { return features.customers && features.whatsapp; }
   function tabAvailable(name) {
-    if (name === 'customers' || name === 'ai-calls') return features.customers;
+    if (name === 'customers' || name === 'ai-calls' || name === 'scheduler') return features.customers;
     if (name === 'whatsapp') return whatsappAvailable();
     return true;
   }
@@ -6421,13 +6450,16 @@ export const clientJavaScript = String.raw`(() => {
     }
     if (focus) byId('config-' + name + '-heading').focus();
     if (name === 'voice') voiceLoad();
+    if (name === 'automation' && !automationRules) loadAutomationRules();
   }
   function applyFeatures() {
-    for (const name of ['customers', 'ai-calls', 'whatsapp']) byId(name + '-tab').hidden = !tabAvailable(name);
+    for (const name of ['customers', 'ai-calls', 'scheduler', 'whatsapp']) byId(name + '-tab').hidden = !tabAvailable(name);
     document.body.dataset.customers = features.customers ? 'on' : 'off';
     byId('config-nav-whatsapp').hidden = !whatsappAvailable();
     byId('config-nav-voice').hidden = !features.customers;
+    byId('config-nav-automation').hidden = !features.customers;
     if (!features.customers && !byId('config-section-voice').hidden) selectConfigSection('features', false);
+    if (!features.customers && !byId('config-section-automation').hidden) selectConfigSection('features', false);
     byId('tplimg-panel').hidden = !whatsappAvailable();
     byId('tplcache-panel').hidden = !whatsappAvailable();
     byId('dhandler-panel').hidden = !whatsappAvailable();
@@ -7749,12 +7781,513 @@ export const clientJavaScript = String.raw`(() => {
 
 ${voiceClientJavaScript}
 ${aiCallsClientJavaScript}
+  // ---- Scheduled actions ----
+  const SCHED_ACTION_LABELS = { whatsapp_template: 'WhatsApp template', ai_call: 'AI call', notify_employee: 'Notify employee' };
+  const SCHED_STATUS_LABELS = { pending: 'Pending', running: 'Running', done: 'Done', failed: 'Failed', canceled: 'Canceled' };
+  const SCHED_STATUS_BADGE = { pending: 'pending', running: 'pending', done: 'complete', failed: 'failed', canceled: 'deleted' };
+  let schedulerFilterCustomer = null;
+  function localDatetimeValue(date) {
+    const pad = (n) => String(n).padStart(2, '0');
+    return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) + 'T' + pad(date.getHours()) + ':' + pad(date.getMinutes());
+  }
+  function schedActionSummary(item) {
+    if (item.actionType === 'whatsapp_template') {
+      const name = item.payload && item.payload.template && typeof item.payload.template.name === 'string' ? item.payload.template.name : '';
+      return name ? 'Template: ' + name : '';
+    }
+    if (item.actionType === 'ai_call') {
+      const agentId = item.payload && typeof item.payload.agentId === 'string' ? item.payload.agentId : '';
+      const agent = voiceState.agents.find((entry) => entry.id === agentId);
+      return agent ? 'Agent: ' + agent.name : '';
+    }
+    return '';
+  }
+  function schedulerRequest() {
+    const form = new FormData(schedulerForm);
+    const params = new URLSearchParams();
+    const status = String(form.get('status') || '').trim();
+    if (status) params.set('status', status);
+    const actionType = String(form.get('actionType') || '').trim();
+    if (actionType) params.set('actionType', actionType);
+    if (schedulerFilterCustomer) params.set('customerId', schedulerFilterCustomer.id);
+    for (const name of ['from', 'to']) {
+      const value = String(form.get(name) || '');
+      if (!value) continue;
+      const date = new Date(value);
+      if (!Number.isNaN(date.getTime())) params.set(name, date.toISOString());
+    }
+    return { path: '/scheduler/actions', params };
+  }
+  function filterSchedulerToCustomer(id, name) {
+    schedulerFilterCustomer = { id, name: name || 'this customer' };
+    byId('scheduler-customer-chip-label').textContent = 'Customer: ' + schedulerFilterCustomer.name + ' \u2715';
+    byId('scheduler-customer-chip').hidden = false;
+    schedulerList.load(true);
+  }
+  function renderScheduledAction(item) {
+    if (!item || typeof item.id !== 'string' || !Object.hasOwn(SCHED_STATUS_LABELS, item.status) || !Object.hasOwn(SCHED_ACTION_LABELS, item.actionType)) {
+      throw new Error('A scheduled action could not be read. Please refresh.');
+    }
+    const row = element('article', undefined, 'history-row scheduler-row');
+    row.dataset.actionId = item.id;
+    const identity = element('div', undefined, 'caller-cell');
+    identity.append(element('h3', item.customerName || 'Unknown customer'), element('p', item.customerPhone || '', 'muted'));
+    const actionCell = element('div', undefined, 'type-cell');
+    actionCell.append(element('span', 'Action', 'cell-label'), element('span', SCHED_ACTION_LABELS[item.actionType]));
+    const summary = schedActionSummary(item);
+    if (summary) actionCell.append(element('span', summary, 'hint'));
+    if (item.note) actionCell.append(element('span', item.note, 'hint'));
+    const timeCell = element('div', undefined, 'time-cell');
+    timeCell.append(element('span', 'Run at', 'cell-label'), element('span', dateText(item.runAt)));
+    if (item.ranAt) timeCell.append(element('span', 'Ran', 'cell-label'), element('span', dateText(item.ranAt)));
+    const statusCell = element('div', undefined, 'type-cell');
+    statusCell.append(element('span', 'Status', 'cell-label'), element('span', SCHED_STATUS_LABELS[item.status], 'badge ' + SCHED_STATUS_BADGE[item.status]));
+    if (item.status === 'failed' && item.errorReason) statusCell.append(element('span', item.errorReason, 'hint'));
+    const actions = element('div', undefined, 'actions actions-cell');
+    const onlyButton = button('Only this customer', () => filterSchedulerToCustomer(item.customerId, item.customerName));
+    onlyButton.setAttribute('aria-label', 'Show only scheduled actions for ' + (item.customerName || 'this customer'));
+    actions.append(onlyButton);
+    if (item.status === 'pending') {
+      const cancel = button('Cancel', () => cancelScheduledAction(item, cancel), 'secondary delete-button');
+      cancel.setAttribute('aria-label', 'Cancel this scheduled action');
+      actions.append(cancel);
+    }
+    row.append(identity, actionCell, timeCell, statusCell, actions);
+    return row;
+  }
+  async function cancelScheduledAction(item, opener) {
+    opener.disabled = true;
+    message('scheduler-error', '');
+    try {
+      await api('/scheduler/actions/' + encodeURIComponent(item.id) + '/cancel', { method: 'POST', body: '{}' });
+      message('scheduler-action-status', 'Canceled the scheduled action for ' + (item.customerName || 'this customer') + '.');
+      await schedulerList.refresh();
+    } catch (error) {
+      message('scheduler-error', errorMessage(error));
+      opener.disabled = false;
+    }
+  }
+  const schedulerForm = byId('scheduler-form');
+  const schedulerList = cursorList({
+    listId: 'scheduler-list', moreId: 'scheduler-more', statusId: 'scheduler-status', errorId: 'scheduler-error', noun: ['scheduled action', 'scheduled actions'],
+    request: schedulerRequest,
+    render: renderScheduledAction,
+    nodeKey: (node) => (node.dataset ? node.dataset.actionId || '' : ''),
+    empty: () => emptyState('No scheduled actions', 'Select customers in the Customers tab and choose Schedule action to queue one.')
+  });
+  schedulerForm.addEventListener('submit', (event) => { event.preventDefault(); schedulerList.load(true); });
+  schedulerForm.addEventListener('change', () => schedulerList.load(true));
+  schedulerForm.addEventListener('reset', () => {
+    schedulerFilterCustomer = null;
+    byId('scheduler-customer-chip').hidden = true;
+    queueMicrotask(() => schedulerList.load(true));
+  });
+  byId('scheduler-customer-chip-label').addEventListener('click', () => {
+    schedulerFilterCustomer = null;
+    byId('scheduler-customer-chip').hidden = true;
+    schedulerList.load(true);
+  });
+  byId('scheduler-refresh').addEventListener('click', () => schedulerList.load(true));
+
+  // -- Schedule action dialog --
+  const schedulerDialog = byId('scheduler-dialog');
+  const SCHED_SOURCES_SINGLE = [['customer-name', 'Customer name'], ['custom', 'Custom text']];
+  const SCHED_SOURCES_MULTI = [['custom', 'Custom text']];
+  const scheduleState = { customers: [], opener: null, saving: false, token: 0, template: null, templates: null, templatesRequested: false, refs: [] };
+  function scheduleActionType() {
+    const checked = schedulerDialog.querySelector('input[name=schedulerAction]:checked');
+    return checked ? checked.value : 'whatsapp_template';
+  }
+  function updateScheduleNoteCopy() {
+    const type = scheduleActionType();
+    const help = byId('scheduler-note-help');
+    const textarea = byId('scheduler-note');
+    if (type === 'notify_employee') {
+      byId('scheduler-note-field').firstChild.textContent = 'Message for the employee';
+      textarea.maxLength = 300;
+      help.textContent = 'Sent to the employee handling each customer. Defaults to \u201cFollow up requested\u201d if left blank.';
+    } else if (type === 'ai_call') {
+      byId('scheduler-note-field').firstChild.textContent = 'Note for the AI agent';
+      textarea.maxLength = 500;
+      help.textContent = 'Sent to the voice agent as context for the call, and shown in the scheduled-actions list.';
+    } else {
+      byId('scheduler-note-field').firstChild.textContent = 'Note';
+      textarea.maxLength = 500;
+      help.textContent = 'Shown only in the scheduled-actions list; not sent to the customer.';
+    }
+  }
+  function fillScheduleAgents() {
+    const agents = voiceReadyAgents();
+    const select = byId('scheduler-agent');
+    select.replaceChildren(...agents.map((agent) => { const option = element('option', agent.name + ' \u00b7 ' + (agent.providerLabel || agent.provider)); option.value = agent.id; return option; }));
+    byId('scheduler-aicall-empty').hidden = agents.length > 0;
+    select.disabled = agents.length === 0;
+    const defaultLanguage = element('option', 'Default (English)');
+    defaultLanguage.value = '';
+    byId('scheduler-language').replaceChildren(defaultLanguage, ...voiceState.languages.map((language) => { const option = element('option', language.name); option.value = language.code; return option; }));
+  }
+  function renderScheduleTemplateFields(template) {
+    scheduleState.template = template;
+    scheduleState.refs = [];
+    if (!template) { byId('scheduler-template-fields').replaceChildren(); return; }
+    const single = scheduleState.customers.length === 1 ? scheduleState.customers[0] : null;
+    const sources = single ? SCHED_SOURCES_SINGLE : SCHED_SOURCES_MULTI;
+    const fields = template.variables.map((variable) => {
+      const group = element('div', undefined, 'cfg-param');
+      group.append(element('span', '{{' + variable.key + '}}', 'cfg-param-label'));
+      const row = element('div', undefined, 'cfg-param-row');
+      const select = element('select');
+      select.setAttribute('aria-label', 'Fill {{' + variable.key + '}} with');
+      for (const [value, text] of sources) {
+        const option = element('option', text);
+        option.value = value;
+        select.append(option);
+      }
+      const field = element('input');
+      field.type = 'text';
+      field.maxLength = 1024;
+      field.autocomplete = 'off';
+      field.required = true;
+      field.placeholder = variable.example || 'Text to send';
+      field.setAttribute('aria-label', 'Text for {{' + variable.key + '}}');
+      const sync = () => {
+        if (select.value === 'customer-name' && single) field.value = single.name;
+        field.readOnly = select.value === 'customer-name';
+      };
+      select.value = single ? 'customer-name' : 'custom';
+      select.addEventListener('change', sync);
+      field.addEventListener('input', () => { field.value = field.value.replace(/[\t\r\n]+/g, ' '); });
+      sync();
+      row.append(select, field);
+      group.append(row);
+      scheduleState.refs.push({ input: field, key: variable.key });
+      return group;
+    });
+    if (!fields.length) fields.push(element('p', 'This template has no variables.', 'hint'));
+    byId('scheduler-template-fields').replaceChildren(...fields);
+  }
+  function fillScheduleTemplates(list) {
+    scheduleState.templates = list;
+    const select = byId('scheduler-template');
+    const placeholder = element('option', 'Select a template');
+    placeholder.value = '';
+    select.replaceChildren(placeholder, ...list.map((item, index) => {
+      const option = element('option', item.name + ' \u00b7 ' + item.language);
+      option.value = String(index);
+      return option;
+    }));
+    select.value = '';
+    renderScheduleTemplateFields(null);
+  }
+  async function loadScheduleTemplates() {
+    const token = scheduleState.token;
+    scheduleState.templatesRequested = true;
+    const select = byId('scheduler-template');
+    select.disabled = true;
+    message('scheduler-template-error', '');
+    byId('scheduler-template-retry').hidden = true;
+    message('scheduler-template-status', 'Loading templates\u2026');
+    let list = [];
+    let failed = false;
+    try {
+      list = (await fetchTemplateList()).filter((item) => item.sendable);
+    } catch (error) {
+      failed = true;
+      if (token === scheduleState.token) message('scheduler-template-error', error.status === 503 && error.code === 'WHATSAPP_NOT_CONFIGURED' ? 'WhatsApp templates are unavailable because WhatsApp is not configured.' : 'Could not load templates. ' + errorMessage(error));
+    }
+    if (token !== scheduleState.token) return;
+    message('scheduler-template-status', '');
+    byId('scheduler-template-retry').hidden = !failed;
+    fillScheduleTemplates(list);
+    select.disabled = false;
+  }
+  byId('scheduler-template-retry').addEventListener('click', loadScheduleTemplates);
+  byId('scheduler-template').addEventListener('change', (event) => {
+    const index = event.target.value === '' ? -1 : Number(event.target.value);
+    renderScheduleTemplateFields(index >= 0 && scheduleState.templates ? scheduleState.templates[index] : null);
+  });
+  function applyScheduleType() {
+    const type = scheduleActionType();
+    byId('scheduler-whatsapp-group').hidden = type !== 'whatsapp_template';
+    byId('scheduler-aicall-group').hidden = type !== 'ai_call';
+    byId('scheduler-notify-group').hidden = type !== 'notify_employee';
+    updateScheduleNoteCopy();
+    if (type === 'whatsapp_template' && !scheduleState.templatesRequested) loadScheduleTemplates();
+    if (type === 'ai_call') { fillScheduleAgents(); voiceEnsureAgents().then(fillScheduleAgents); }
+  }
+  for (const radio of schedulerDialog.querySelectorAll('input[name=schedulerAction]')) radio.addEventListener('change', applyScheduleType);
+  function scheduleCustomerSummary(customers) {
+    if (customers.length === 1) return customers[0].name + (customers[0].phone ? ' (' + customers[0].phone + ')' : '');
+    const names = customers.slice(0, 3).map((item) => item.name);
+    const more = customers.length - names.length;
+    return customers.length + ' customers: ' + names.join(', ') + (more > 0 ? ', +' + more + ' more' : '');
+  }
+  function openScheduleDialog(customers, opener) {
+    if (!customers.length || scheduleState.saving) return;
+    scheduleState.token++;
+    scheduleState.customers = customers;
+    scheduleState.opener = opener || null;
+    byId('scheduler-dialog-who').textContent = scheduleCustomerSummary(customers);
+    byId('scheduler-dialog-form').reset();
+    byId('scheduler-runat').min = localDatetimeValue(new Date(Date.now() + 60000));
+    byId('scheduler-tz').textContent = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    renderScheduleTemplateFields(null);
+    applyScheduleType();
+    message('scheduler-dialog-error', '');
+    message('scheduler-dialog-status', '');
+    schedulerDialog.showModal();
+    byId('scheduler-runat').focus();
+  }
+  byId('cancel-scheduler').addEventListener('click', () => { if (!scheduleState.saving) schedulerDialog.close(); });
+  schedulerDialog.addEventListener('cancel', (event) => { if (scheduleState.saving) event.preventDefault(); });
+  schedulerDialog.addEventListener('close', () => { const opener = scheduleState.opener; scheduleState.opener = null; if (opener && opener.isConnected) opener.focus(); });
+  function collectScheduleWhatsApp() {
+    const template = scheduleState.template;
+    if (!template) return { error: 'Choose a template.', focus: byId('scheduler-template') };
+    const params = [];
+    for (const ref of scheduleState.refs) {
+      const value = ref.input.value.replace(/[\t\r\n]+/g, ' ').trim();
+      if (!value) return { error: 'Enter the text for {{' + ref.key + '}}.', focus: ref.input };
+      params.push(value);
+    }
+    return { payload: { template: { name: template.name, language: template.language, params } } };
+  }
+  function collectScheduleAiCall() {
+    const agentId = byId('scheduler-agent').value;
+    if (!agentId) return { error: 'Choose a ready voice agent.', focus: byId('scheduler-agent') };
+    const payload = { agentId };
+    const language = byId('scheduler-language').value;
+    if (language) payload.language = language;
+    const note = byId('scheduler-note').value.trim();
+    if (note) payload.note = note;
+    return { payload };
+  }
+  function collectScheduleBody() {
+    const runAtInput = byId('scheduler-runat');
+    if (!runAtInput.value) return { error: 'Choose when this runs.', focus: runAtInput };
+    const runAt = new Date(runAtInput.value);
+    if (Number.isNaN(runAt.getTime())) return { error: 'Choose a valid date and time.', focus: runAtInput };
+    if (runAt.getTime() <= Date.now()) return { error: 'Choose a time in the future.', focus: runAtInput };
+    const type = scheduleActionType();
+    const result = type === 'whatsapp_template' ? collectScheduleWhatsApp() : type === 'ai_call' ? collectScheduleAiCall() : { payload: {} };
+    if (result.error) return result;
+    const body = { customerIds: scheduleState.customers.map((item) => item.id), actionType: type, runAt: runAt.toISOString(), payload: result.payload };
+    const note = byId('scheduler-note').value.trim();
+    if (note) body.note = note;
+    return { body };
+  }
+  byId('scheduler-dialog-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (scheduleState.saving) return;
+    message('scheduler-dialog-error', '');
+    const collected = collectScheduleBody();
+    if (collected.error) {
+      message('scheduler-dialog-error', collected.error);
+      collected.focus.focus();
+      return;
+    }
+    scheduleState.saving = true;
+    byId('scheduler-dialog-fields').disabled = true;
+    message('scheduler-dialog-status', 'Scheduling\u2026');
+    try {
+      const data = await api('/scheduler/actions', { method: 'POST', body: JSON.stringify(collected.body) });
+      message('scheduler-dialog-status', '');
+      schedulerDialog.close();
+      const created = Number.isInteger(data.created) ? data.created : 0;
+      const skipped = Array.isArray(data.skipped) ? data.skipped.length : 0;
+      const text = created + ' ' + plural(created, 'action', 'actions') + ' scheduled' + (skipped ? ', ' + skipped + ' skipped (customer not found).' : '.');
+      selectedCustomers.clear();
+      for (const box of customersListNode.querySelectorAll('.customer-select input')) box.checked = false;
+      updateCustomerSelectionBar();
+      message('customers-action-status', text);
+      schedulerLoaded = false;
+    } catch (error) {
+      message('scheduler-dialog-status', '');
+      message('scheduler-dialog-error', errorMessage(error));
+    } finally {
+      scheduleState.saving = false;
+      byId('scheduler-dialog-fields').disabled = false;
+    }
+  });
+
+  // ---- Automation rules ----
+  const AUTOMATION_BASE = '/automation/rules';
+  let automationRules = null;
+  let automationBusy = false;
+  function readAutomationRule(item) {
+    if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || item.ruleType !== 'interested_no_followup' || !item.params || !Number.isInteger(item.params.afterHours)) {
+      throw new Error('An automation rule could not be read. Please refresh.');
+    }
+    return {
+      id: item.id, name: item.name, enabled: item.enabled === true, afterHours: item.params.afterHours,
+      cooldownHours: Number.isInteger(item.cooldownHours) ? item.cooldownHours : 24,
+      note: typeof item.note === 'string' ? item.note : ''
+    };
+  }
+  function renderAutomationRule(rule) {
+    const card = element('article', undefined, 'management-card cfg-rule');
+    card.dataset.ruleId = rule.id;
+    card.dataset.enabled = String(rule.enabled);
+    const title = element('div', undefined, 'cfg-rule-title');
+    title.append(element('h4', rule.name, 'cfg-rule-name'));
+    const toggle = element('label', undefined, 'cfg-switch');
+    const box = element('input');
+    box.type = 'checkbox';
+    box.setAttribute('role', 'switch');
+    box.setAttribute('aria-label', 'Enabled: ' + rule.name);
+    box.checked = rule.enabled;
+    box.dataset.action = 'toggle';
+    box.addEventListener('change', () => setAutomationEnabled(rule, box.checked));
+    toggle.append(box, element('span', 'Enabled'));
+    const head = element('div', undefined, 'cfg-rule-head');
+    head.append(title, toggle);
+    const facts = element('dl', undefined, 'cfg-facts');
+    facts.append(
+      fact('Notifies after', rule.afterHours + ' ' + plural(rule.afterHours, 'hour', 'hours') + ' with no WhatsApp message or call'),
+      fact('Cooldown', cooldownText(rule.cooldownHours * 60) + ' per customer')
+    );
+    if (rule.note) facts.append(fact('Note', rule.note));
+    const actions = element('div', undefined, 'actions');
+    const edit = button('Edit', () => openAutomationDialog(rule, edit));
+    edit.dataset.action = 'edit';
+    edit.setAttribute('aria-label', 'Edit ' + rule.name);
+    const remove = button('Delete', () => deleteAutomationRule(rule, remove), 'secondary delete-button');
+    remove.dataset.action = 'delete';
+    remove.setAttribute('aria-label', 'Delete ' + rule.name);
+    actions.append(edit, remove);
+    card.append(head, facts, actions);
+    return card;
+  }
+  function renderAutomationRules(focus) {
+    const list = byId('automation-list');
+    if (!automationRules) list.replaceChildren();
+    else if (!automationRules.length) list.replaceChildren(emptyState('No automation rules yet', 'Add a rule to notify the handling employee when a customer marked interested in an AI call has had no WhatsApp message or call for a while.'));
+    else list.replaceChildren(...automationRules.map(renderAutomationRule));
+    if (focus) focusRow('automation-list', 'data-rule-id', focus.id, focus.actions, 'config-automation-heading');
+  }
+  async function loadAutomationRules() {
+    if (!features.customers) return;
+    byId('automation-list').setAttribute('aria-busy', 'true');
+    message('automation-error', '');
+    byId('automation-retry').hidden = true;
+    message('automation-status', automationRules ? '' : 'Loading automation rules\u2026');
+    try {
+      const data = await api(AUTOMATION_BASE);
+      automationRules = Array.isArray(data.items) ? data.items.map(readAutomationRule) : [];
+      message('automation-status', '');
+      renderAutomationRules();
+    } catch (error) {
+      message('automation-status', '');
+      message('automation-error', 'Could not load automation rules. ' + errorMessage(error));
+      byId('automation-retry').hidden = false;
+    } finally {
+      byId('automation-list').setAttribute('aria-busy', 'false');
+    }
+  }
+  byId('automation-retry').addEventListener('click', loadAutomationRules);
+  async function runAutomationAction(focus, work) {
+    if (automationBusy || !automationRules) return;
+    automationBusy = true;
+    for (const control of byId('automation-list').querySelectorAll('button, input')) control.disabled = true;
+    message('automation-error', '');
+    try { await work(); }
+    catch (error) { message('automation-error', errorMessage(error)); }
+    finally { automationBusy = false; renderAutomationRules(focus); }
+  }
+  function setAutomationEnabled(rule, enabled) {
+    runAutomationAction({ id: rule.id, actions: ['toggle'] }, async () => {
+      const data = await api(AUTOMATION_BASE + '/' + encodeURIComponent(rule.id), { method: 'PATCH', body: JSON.stringify({ enabled }) });
+      automationRules = automationRules.map((item) => (item.id === rule.id ? readAutomationRule(data.rule) : item));
+      message('automation-status', (enabled ? 'Turned on ' : 'Turned off ') + rule.name + '.');
+    });
+  }
+  function deleteAutomationRule(rule, opener) {
+    if (automationBusy) return;
+    openConfigDelete({
+      title: 'Delete this automation rule?',
+      description: 'The handling employee will no longer be notified by this rule. This cannot be undone.',
+      name: rule.name,
+      confirmLabel: 'Delete rule',
+      cancelLabel: 'Keep rule',
+      opener,
+      run: async () => {
+        await api(AUTOMATION_BASE + '/' + encodeURIComponent(rule.id), { method: 'DELETE', body: '{}' });
+        automationRules = automationRules.filter((item) => item.id !== rule.id);
+        renderAutomationRules();
+        message('automation-status', 'Deleted ' + rule.name + '.');
+      },
+      after: () => byId('config-automation-heading').focus()
+    });
+  }
+  byId('automation-add').addEventListener('click', (event) => openAutomationDialog(null, event.currentTarget));
+
+  // -- Automation dialog --
+  const automationDialog = byId('automation-dialog');
+  const autoDlg = { rule: null, opener: null, saving: false };
+  function openAutomationDialog(rule, opener) {
+    if (automationBusy) return;
+    autoDlg.rule = rule;
+    autoDlg.opener = opener || null;
+    autoDlg.saving = false;
+    byId('automation-form').reset();
+    byId('automation-dialog-title').textContent = rule ? 'Edit automation rule' : 'Add automation rule';
+    byId('confirm-automation').textContent = rule ? 'Save changes' : 'Add rule';
+    if (rule) {
+      byId('automation-name').value = rule.name;
+      byId('automation-after-hours').value = String(rule.afterHours);
+      byId('automation-cooldown').value = String(rule.cooldownHours);
+      byId('automation-note').value = rule.note;
+      byId('automation-enabled').checked = rule.enabled;
+    }
+    message('automation-dialog-error', '');
+    message('automation-dialog-status', '');
+    automationDialog.showModal();
+    byId('automation-name').focus();
+  }
+  byId('cancel-automation').addEventListener('click', () => { if (!autoDlg.saving) automationDialog.close(); });
+  automationDialog.addEventListener('cancel', (event) => { if (autoDlg.saving) event.preventDefault(); });
+  automationDialog.addEventListener('close', () => { const opener = autoDlg.opener; autoDlg.opener = null; if (opener && opener.isConnected) opener.focus(); });
+  byId('automation-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (autoDlg.saving) return;
+    message('automation-dialog-error', '');
+    const name = byId('automation-name').value.trim();
+    if (!name) { message('automation-dialog-error', 'Enter a rule name.'); byId('automation-name').focus(); return; }
+    const afterHours = Number(byId('automation-after-hours').value);
+    if (!Number.isInteger(afterHours) || afterHours < 1 || afterHours > 720) { message('automation-dialog-error', 'Enter a whole number of hours from 1 to 720.'); byId('automation-after-hours').focus(); return; }
+    const cooldownHours = Number(byId('automation-cooldown').value);
+    if (!Number.isInteger(cooldownHours) || cooldownHours < 1 || cooldownHours > 720) { message('automation-dialog-error', 'Enter a whole number of hours from 1 to 720.'); byId('automation-cooldown').focus(); return; }
+    const note = byId('automation-note').value.trim();
+    const body = { name, params: { afterHours }, cooldownHours, enabled: byId('automation-enabled').checked };
+    if (note) body.note = note;
+    const rule = autoDlg.rule;
+    autoDlg.saving = true;
+    byId('automation-fields').disabled = true;
+    message('automation-dialog-status', rule ? 'Saving\u2026' : 'Adding\u2026');
+    try {
+      const data = rule
+        ? await api(AUTOMATION_BASE + '/' + encodeURIComponent(rule.id), { method: 'PATCH', body: JSON.stringify(body) })
+        : await api(AUTOMATION_BASE, { method: 'POST', body: JSON.stringify({ ...body, ruleType: 'interested_no_followup' }) });
+      const saved = readAutomationRule(data.rule);
+      if (automationRules) automationRules = rule ? automationRules.map((item) => (item.id === saved.id ? saved : item)) : automationRules.concat(saved);
+      automationDialog.close();
+      renderAutomationRules({ id: saved.id, actions: ['edit'] });
+      message('automation-status', (rule ? 'Saved ' : 'Added ') + saved.name + '.');
+    } catch (error) {
+      message('automation-dialog-status', '');
+      message('automation-dialog-error', error.code === 'LIMIT_REACHED' ? 'The limit of 50 automation rules has been reached.' : errorMessage(error));
+    } finally {
+      autoDlg.saving = false;
+      byId('automation-fields').disabled = false;
+    }
+  });
   function enterConfig() {
     settingsState.importedNote = '';
     loadSettings();
     voiceLoad();
     loadFeatures();
     renderAppPage();
+    if (features.customers) loadAutomationRules();
     if (whatsappAvailable()) {
       loadAutoReplies();
       loadActivity();
@@ -7763,10 +8296,11 @@ ${aiCallsClientJavaScript}
     }
   }
   let employeesLoaded = false;
+  let schedulerLoaded = false;
   let activeTab = null;
-  const tabNames = ['call-history', 'analytics', 'customers', 'ai-calls', 'whatsapp', 'employees', 'activity', 'config'];
-  const tabTitles = { 'call-history': 'Call history', analytics: 'Call analytics', customers: 'Customers', 'ai-calls': 'AI calls', whatsapp: 'WhatsApp chats', employees: 'Employees', activity: 'Activity', config: 'Config' };
-  const tabDescriptions = { 'call-history': 'Calls and recordings, together.', analytics: 'Call volume, talk time, connect rates and busy hours across your team.', customers: 'Customers, who handles them, and their chats and calls.', 'ai-calls': 'Every call your AI voice agents placed or received: what was sent, what came back, transcripts and recordings.', whatsapp: 'Stored WhatsApp conversations with customers.', employees: 'Manage people, enrolled devices and handovers.', activity: 'Who signed in, synced, messaged and changed what, newest first.', config: 'Features, WhatsApp, daily email, push notifications, AI voice agents, the Android app and automatic replies.' };
+  const tabNames = ['call-history', 'analytics', 'customers', 'ai-calls', 'scheduler', 'whatsapp', 'employees', 'activity', 'config'];
+  const tabTitles = { 'call-history': 'Call history', analytics: 'Call analytics', customers: 'Customers', 'ai-calls': 'AI calls', scheduler: 'Scheduled actions', whatsapp: 'WhatsApp chats', employees: 'Employees', activity: 'Activity', config: 'Config' };
+  const tabDescriptions = { 'call-history': 'Calls and recordings, together.', analytics: 'Call volume, talk time, connect rates and busy hours across your team.', customers: 'Customers, who handles them, and their chats and calls.', 'ai-calls': 'Every call your AI voice agents placed or received: what was sent, what came back, transcripts and recordings.', scheduler: 'WhatsApp templates, AI calls and employee notifications queued to run later.', whatsapp: 'Stored WhatsApp conversations with customers.', employees: 'Manage people, enrolled devices and handovers.', activity: 'Who signed in, synced, messaged and changed what, newest first.', config: 'Features, WhatsApp, daily email, push notifications, AI voice agents, the Android app and automatic replies.' };
   function showTab() {
     const hashTab = location.hash.slice(1).split(/[?/]/)[0];
     const selected = tabNames.includes(hashTab) && tabAvailable(hashTab) ? hashTab : 'call-history';
@@ -7806,6 +8340,10 @@ ${aiCallsClientJavaScript}
     if (selected === 'customers' && !customersLoaded) {
       customersLoaded = true;
       customersList.load(true);
+    }
+    if (selected === 'scheduler' && !schedulerLoaded) {
+      schedulerLoaded = true;
+      schedulerList.load(true);
     }
     if (selected === 'config' && entering) enterConfig();
     if (selected === 'whatsapp' && !chatsLoaded) {

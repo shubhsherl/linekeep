@@ -47,6 +47,10 @@ class CalltrackerApplication : Application() {
         private set
     internal lateinit var analytics: AnalyticsRepository
         private set
+    internal lateinit var aiCalls: AiCallsRepository
+        private set
+    internal lateinit var notifications: NotificationsRepository
+        private set
     internal lateinit var push: PushRegistrar
         private set
 
@@ -56,6 +60,8 @@ class CalltrackerApplication : Application() {
         repository = EnrollmentRepository(this)
         customers = CustomersRepository(repository)
         analytics = AnalyticsRepository(repository, profile = { customers.profile.value })
+        aiCalls = AiCallsRepository(repository, profile = { customers.profile.value })
+        notifications = NotificationsRepository(repository)
         push = PushRegistrar(this, repository)
         PushNotifications.ensureChannel(this)
         scope.launch { repository.restore() }

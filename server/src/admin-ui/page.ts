@@ -20,6 +20,7 @@ export const adminHtml = `<!doctype html>
     <a id="analytics-tab" role="tab" href="#analytics" aria-controls="analytics-panel" aria-selected="false" tabindex="-1">Call analytics</a>
     <a id="customers-tab" role="tab" href="#customers" aria-controls="customers-panel" aria-selected="false" tabindex="-1">Customers</a>
     <a id="ai-calls-tab" role="tab" href="#ai-calls" aria-controls="ai-calls-panel" aria-selected="false" tabindex="-1">AI calls</a>
+    <a id="scheduler-tab" role="tab" href="#scheduler" aria-controls="scheduler-panel" aria-selected="false" tabindex="-1">Scheduled actions</a>
     <a id="whatsapp-tab" role="tab" href="#whatsapp" aria-controls="whatsapp-panel" aria-selected="false" tabindex="-1">WhatsApp<span id="whatsapp-unread" class="tab-badge" hidden><span id="whatsapp-unread-count" aria-hidden="true"></span><span id="whatsapp-unread-text" class="sr-only"></span></span></a>
     <a id="employees-tab" role="tab" href="#employees" aria-controls="employees-panel" aria-selected="false" tabindex="-1">Employees</a>
     <a id="activity-tab" role="tab" href="#activity" aria-controls="activity-panel" aria-selected="false" tabindex="-1">Activity</a>
@@ -186,6 +187,10 @@ export const adminHtml = `<!doctype html>
           <p id="customers-status" role="status" aria-live="polite" aria-atomic="true"></p>
           <p id="customers-error" class="notice error" role="alert" hidden></p>
           <p id="customers-action-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <div id="customers-selection" class="customers-selection" hidden>
+            <span id="customers-selection-count"></span>
+            <div class="actions"><button id="customers-schedule" type="button">Schedule action</button><button id="customers-selection-clear" class="secondary" type="button">Clear selection</button></div>
+          </div>
           <div id="customers-list" class="call-list"></div>
           <div class="pagination"><button id="customers-more" class="secondary" type="button" hidden>Load more customers</button></div>
         </section>
@@ -218,6 +223,34 @@ export const adminHtml = `<!doctype html>
           <ul id="customer-ai-list" class="ai-calls"></ul>
           <div class="pagination"><button id="customer-ai-more" class="secondary" type="button" hidden>Load more AI calls</button></div>
         </section>
+      </section>
+    </section>
+    <section id="scheduler-panel" role="tabpanel" aria-labelledby="scheduler-tab" hidden>
+      <section class="panel filters" aria-labelledby="scheduler-heading">
+        <div class="section-heading"><div><h2 id="scheduler-heading" tabindex="-1">Scheduled actions</h2></div>
+          <div class="actions"><button id="scheduler-refresh" class="secondary" type="button">Refresh</button></div></div>
+        <p class="hint">WhatsApp templates, AI calls and employee notifications queued to run later. To schedule one, select customers in the Customers tab and choose Schedule action.</p>
+        <form id="scheduler-form" novalidate>
+          <div class="filter-grid">
+            <label>Status<select name="status"><option value="">Any status</option><option value="pending">Pending</option><option value="running">Running</option><option value="done">Done</option><option value="failed">Failed</option><option value="canceled">Canceled</option></select></label>
+            <label>Action<select name="actionType"><option value="">Any action</option><option value="whatsapp_template">WhatsApp template</option><option value="ai_call">AI call</option><option value="notify_employee">Notify employee</option></select></label>
+            <label class="date-filter">From<input name="from" type="date"></label>
+            <label class="date-filter">To<input name="to" type="date"></label>
+          </div>
+          <div class="form-footer">
+            <div id="scheduler-customer-chip" class="preset-row" role="group" aria-label="Customer filter" hidden><button type="button" class="secondary chip" aria-pressed="true" id="scheduler-customer-chip-label"></button></div>
+            <div class="actions"><button type="reset" class="secondary">Clear filters</button></div>
+          </div>
+          <p id="scheduler-filter-error" class="error-text" role="alert" hidden></p>
+        </form>
+      </section>
+      <section id="scheduler-results" aria-labelledby="scheduler-list-heading" aria-busy="false">
+        <div class="results-heading"><h2 id="scheduler-list-heading">Queue</h2></div>
+        <p id="scheduler-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <p id="scheduler-error" class="notice error" role="alert" hidden></p>
+        <p id="scheduler-action-status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <div id="scheduler-list" class="call-list"></div>
+        <div class="pagination"><button id="scheduler-more" class="secondary" type="button" hidden>Load more scheduled actions</button></div>
       </section>
     </section>
     <section id="ai-calls-panel" role="tabpanel" aria-labelledby="ai-calls-tab" hidden>
@@ -399,6 +432,7 @@ export const adminHtml = `<!doctype html>
             <li><button class="cfg-nav-item" type="button" data-section="app">Android app</button></li>
             <li><button class="cfg-nav-item" type="button" data-section="activity">Activity log</button></li>
             <li id="config-nav-voice" hidden><button class="cfg-nav-item" type="button" data-section="voice">Voice agents</button></li>
+            <li id="config-nav-automation" hidden><button class="cfg-nav-item" type="button" data-section="automation">Automation rules</button></li>
           </ul>
         </nav>
         <div class="cfg-content">
@@ -470,6 +504,17 @@ export const adminHtml = `<!doctype html>
           <section id="config-section-voice" class="cfg-section" aria-labelledby="config-voice-heading" hidden>
             <h2 id="config-voice-heading" class="cfg-section-title" tabindex="-1">Voice agents</h2>
             <div id="settings-voice-body" class="cfg-body"></div>
+          </section>
+          <section id="config-section-automation" class="cfg-section" aria-labelledby="config-automation-heading" hidden>
+            <h2 id="config-automation-heading" class="cfg-section-title" tabindex="-1">Automation rules</h2>
+            <section class="panel cfg-block" aria-labelledby="automation-heading">
+              <div class="section-heading"><h3 id="automation-heading" tabindex="-1">Interested, no follow-up</h3><button id="automation-add" type="button">Add rule</button></div>
+              <p class="muted">Notifies the handling employee when a customer who marked interested in an AI call has had no WhatsApp message or call for N hours. Up to 50 rules.</p>
+              <p id="automation-status" class="cfg-status" role="status" aria-live="polite"></p>
+              <p id="automation-error" class="error-text" role="alert" hidden></p>
+              <button id="automation-retry" class="secondary" type="button" hidden>Try again</button>
+              <div id="automation-list" class="management-list cfg-list" aria-busy="true"></div>
+            </section>
           </section>
           <section id="config-section-whatsapp" class="cfg-section" aria-labelledby="config-whatsapp-heading" hidden>
             <h2 id="config-whatsapp-heading" class="cfg-section-title" tabindex="-1">Auto replies and quick messages</h2>
@@ -704,6 +749,55 @@ export const adminHtml = `<!doctype html>
       <p class="notice">A real phone call will be placed to this customer and may cost money. The vendor records the call. You are responsible for the customer’s consent and for Do Not Disturb rules. The name, number and your note are sent to the vendor.</p>
       <p id="aicall-status" role="status" aria-live="polite"></p><p id="aicall-error" class="error-text" role="alert" hidden></p>
       <div class="actions"><button id="cancel-aicall" class="secondary" type="button">Cancel</button><button id="confirm-aicall" type="submit">Place AI call</button></div>
+    </fieldset></form>
+  </dialog>
+  <dialog id="scheduler-dialog" class="cfg-dialog" aria-labelledby="scheduler-dialog-title" aria-describedby="scheduler-dialog-description">
+    <h2 id="scheduler-dialog-title">Schedule an action</h2>
+    <p id="scheduler-dialog-description" class="hint">Choose when this runs and what it does. It applies to every customer listed below.</p>
+    <p id="scheduler-dialog-who" class="delete-name"></p>
+    <form id="scheduler-dialog-form"><fieldset id="scheduler-dialog-fields">
+      <label>Run at<input id="scheduler-runat" type="datetime-local" required aria-describedby="scheduler-runat-help"></label>
+      <p id="scheduler-runat-help" class="hint">Shown in your local time (<span id="scheduler-tz"></span>). Must be in the future.</p>
+      <fieldset id="scheduler-type-fields">
+        <legend class="field-label">Action</legend>
+        <label class="checkbox-filter"><input type="radio" name="schedulerAction" value="whatsapp_template" checked>Send a WhatsApp template</label>
+        <label class="checkbox-filter"><input type="radio" name="schedulerAction" value="ai_call">Place an AI call</label>
+        <label class="checkbox-filter"><input type="radio" name="schedulerAction" value="notify_employee">Notify the handling employee</label>
+      </fieldset>
+      <div id="scheduler-whatsapp-group">
+        <label>Template<select id="scheduler-template"><option value="">Select a template</option></select></label>
+        <p id="scheduler-template-status" class="hint" role="status" aria-live="polite"></p>
+        <p id="scheduler-template-error" class="error-text" role="alert" hidden></p>
+        <button id="scheduler-template-retry" class="secondary" type="button" hidden>Try again</button>
+        <div id="scheduler-template-fields" class="cfg-params"></div>
+      </div>
+      <div id="scheduler-aicall-group" hidden>
+        <label>Voice agent<select id="scheduler-agent"></select></label>
+        <label>Language (optional)<select id="scheduler-language"></select></label>
+        <p id="scheduler-aicall-empty" class="hint" hidden>No ready voice agents are available. Set one up under Config &gt; Voice agents.</p>
+        <p class="notice">A real phone call will be placed to each customer at the chosen time and may cost money. You are responsible for the customer’s consent and Do Not Disturb rules.</p>
+      </div>
+      <div id="scheduler-notify-group" hidden></div>
+      <label id="scheduler-note-field">Note<textarea id="scheduler-note" rows="3" maxlength="500" aria-describedby="scheduler-note-help"></textarea></label>
+      <p id="scheduler-note-help" class="hint"></p>
+      <p id="scheduler-dialog-status" role="status" aria-live="polite"></p><p id="scheduler-dialog-error" class="error-text" role="alert" hidden></p>
+      <div class="actions"><button id="cancel-scheduler" class="secondary" type="button">Cancel</button><button id="confirm-scheduler" type="submit">Schedule</button></div>
+    </fieldset></form>
+  </dialog>
+  <dialog id="automation-dialog" class="cfg-dialog" aria-labelledby="automation-dialog-title" aria-describedby="automation-dialog-description">
+    <h2 id="automation-dialog-title">Add automation rule</h2>
+    <p id="automation-dialog-description" class="hint">Notifies the handling employee when a customer marked interested in an AI call has had no WhatsApp message or call for N hours.</p>
+    <form id="automation-form"><fieldset id="automation-fields">
+      <label>Rule name<input id="automation-name" required maxlength="120" autocomplete="off"></label>
+      <p class="field-label">Type: Interested, no follow-up</p>
+      <label>Notify after (hours)<input id="automation-after-hours" type="number" inputmode="numeric" min="1" max="720" step="1" value="24" required aria-describedby="automation-after-hours-help"></label>
+      <p id="automation-after-hours-help" class="hint">How long after the AI call to wait, with no WhatsApp message or call, before notifying the handling employee. Up to 720 hours (30 days).</p>
+      <label>Cooldown (hours)<input id="automation-cooldown" type="number" inputmode="numeric" min="1" max="720" step="1" value="24" required aria-describedby="automation-cooldown-help"></label>
+      <p id="automation-cooldown-help" class="hint">The same customer triggers this rule at most once in this time.</p>
+      <label>Note (optional)<textarea id="automation-note" rows="3" maxlength="300"></textarea></label>
+      <label class="checkbox-filter"><input id="automation-enabled" type="checkbox" checked>Enabled</label>
+      <p id="automation-dialog-status" role="status" aria-live="polite"></p><p id="automation-dialog-error" class="error-text" role="alert" hidden></p>
+      <div class="actions"><button id="cancel-automation" class="secondary" type="button">Cancel</button><button id="confirm-automation" type="submit">Add rule</button></div>
     </fieldset></form>
   </dialog>
   <dialog id="archive-dialog" aria-labelledby="archive-title" aria-describedby="archive-description">

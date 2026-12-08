@@ -29,6 +29,7 @@ internal enum class SettingsSection(val label: String) {
 internal enum class AnalyticsSection(val label: String) {
     ANALYTICS("Analytics"),
     CALL_LOGS("Call logs"),
+    AI_CALLS("AI calls"),
     ;
 
     companion object {
@@ -36,9 +37,9 @@ internal enum class AnalyticsSection(val label: String) {
     }
 }
 
-/** The destination a notification tap lands on: new assignments open Customers, new messages open WhatsApp. */
+/** The destination a notification tap lands on: new assignments and follow-ups open Customers, new messages open WhatsApp. */
 internal fun OpenRequest.destination(): MainDestination =
-    if (type == PUSH_TYPE_ASSIGNED) MainDestination.CUSTOMERS else MainDestination.CHATS
+    if (type == PUSH_TYPE_MESSAGE) MainDestination.CHATS else MainDestination.CUSTOMERS
 
 /** An open conversation fills the screen with its own top bar; every other screen keeps the bottom bar. */
 internal fun showsBottomBar(conversationId: String?): Boolean = conversationId == null

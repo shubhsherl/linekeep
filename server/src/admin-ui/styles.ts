@@ -67,6 +67,11 @@ input:focus-visible, select:focus-visible { border-color: var(--accent); outline
 .history-row:last-child, .management-card:last-child { border-bottom: 0; }
 .history-row > div, .management-top > div { min-width: 0; overflow-wrap: anywhere; }
 .caller-cell p { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.caller-cell h3 { display: flex; align-items: baseline; gap: 6px; }
+.customer-select { display: inline-flex; flex: 0 0 auto; margin: 0; cursor: pointer; }
+.customer-select input { width: 16px; height: 16px; min-height: 0; margin: 0; accent-color: var(--accent); }
+.customers-selection { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 12px; margin: 4px 0; border: 1px solid var(--line); border-radius: 6px; background: var(--hover); font-size: 13px; font-weight: 500; }
+.scheduler-row .actions { flex: 0 0 auto; }
 .employee-cell, .time-cell, .type-cell, .line-cell { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .cell-label { font-size: 12px; font-weight: 500; color: var(--muted); }
 .badge { display: inline-block; border-radius: 4px; padding: 1px 6px; font-size: 12px; font-weight: 600; background: var(--c-edf1f3); color: var(--c-4e626c); }

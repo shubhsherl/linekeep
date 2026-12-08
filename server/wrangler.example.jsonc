@@ -25,7 +25,7 @@
       "name": "linekeep-api-dev",
       // Every 30 minutes. The Worker decides what is due: the daily email goes out at the IST time set in
       // Config (default 18:00), so changing it needs no redeploy. Sending stays off until it is turned on.
-      "triggers": { "crons": ["*/30 * * * *"] },
+      "triggers": { "crons": ["*/30 * * * *", "*/5 * * * *"] },
       "vars": {
         "ENVIRONMENT": "development",
         "MAX_RECORDING_BYTES": "104857600",
@@ -45,7 +45,7 @@
     },
     "production": {
       "name": "linekeep-api-production",
-      "triggers": { "crons": ["*/30 * * * *"] },
+      "triggers": { "crons": ["*/30 * * * *", "*/5 * * * *"] },
       "vars": {
         "ENVIRONMENT": "production",
         "MAX_RECORDING_BYTES": "104857600",

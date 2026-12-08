@@ -29,11 +29,14 @@ import { createAdminAnalyticsRoutes } from "./modules/analytics";
 import { createDeviceEmployeeRoutes } from "./modules/device-employee";
 import { createWhatsAppWebhookRoutes } from "./modules/whatsapp";
 import { createDevicePushRoutes } from "./modules/push";
+import { createDeviceNotificationsRoutes } from "./modules/notifications";
+import { createAdminSchedulerRoutes } from "./modules/scheduler";
+import { createAdminAutomationRoutes } from "./modules/automation";
 import { createAdminWhatsAppMediaRoutes, createDeviceWhatsAppMediaRoutes } from "./modules/whatsapp/media";
 import { createAdminWhatsAppConfigRoutes, createDeviceWhatsAppConfigRoutes } from "./modules/whatsapp/config-routes";
 import { createAdminWhatsAppOutboundRoutes, createDeviceWhatsAppOutboundRoutes } from "./modules/whatsapp/outbound-routes";
 
-import { createAdminVoiceRoutes, createVoiceWebhookRoutes } from "./modules/voice";
+import { createAdminVoiceRoutes, createDeviceVoiceRoutes, createVoiceWebhookRoutes } from "./modules/voice";
 import { createAdminSettingsRoutes } from "./modules/settings";
 import { createAdminAppRoutes, createPublicDownloadRoutes } from "./modules/app-download";
 import { createWebRoutes } from "./modules/web-auth";
@@ -141,6 +144,8 @@ export function createApp() {
   app.route("/v1/device", createDeviceWhatsAppMediaRoutes());
   app.route("/v1/device", createDeviceWhatsAppOutboundRoutes());
   app.route("/v1/device", createDevicePushRoutes());
+  app.route("/v1/device", createDeviceNotificationsRoutes());
+  app.route("/v1/device", createDeviceVoiceRoutes());
   app.route("/v1/web", createWebRoutes());
   app.route("/v1/admin", createAdminIdentityRoutes(requireAdmin));
   app.route("/v1/admin", createAdminCallRoutes(requireAdmin));
@@ -154,6 +159,8 @@ export function createApp() {
   app.route("/v1/admin", createAdminVoiceRoutes(requireAdmin));
   app.route("/v1/admin", createAdminSettingsRoutes(requireAdmin));
   app.route("/v1/admin", createAdminAppRoutes(requireAdmin));
+  app.route("/v1/admin", createAdminSchedulerRoutes(requireAdmin));
+  app.route("/v1/admin", createAdminAutomationRoutes(requireAdmin));
   app.route("/", createPublicDownloadRoutes());
   app.route("/", createLocalAdminRoutes());
   app.use("/admin", requireAdminPage);

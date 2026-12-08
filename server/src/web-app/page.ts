@@ -31,7 +31,18 @@ export const webAppHtml = `<!doctype html>
         <a id="nav-customers" href="#customers">Customers</a>
         <a id="nav-whatsapp" href="#whatsapp">WhatsApp<span id="whatsapp-unread" class="tab-badge" hidden><span id="whatsapp-unread-count" aria-hidden="true"></span><span id="whatsapp-unread-text" class="sr-only"></span></span></a>
         <a id="nav-analytics" href="#analytics">Call analytics</a>
+        <a id="nav-ai-calls" href="#ai-calls">AI calls</a>
       </nav>
+      <div class="notif-menu">
+        <button id="notif-button" class="icon-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="notif-panel" aria-label="Notifications"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 22c1.1 0 2-.9 2-2h-4c0 1.1.9 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4c0-.83-.67-1.5-1.5-1.5s-1.5.67-1.5 1.5v.68C7.63 5.36 6 7.92 6 11v5l-2 2v1h16v-1l-2-2z"/></svg><span id="notif-badge" class="tab-badge" hidden><span id="notif-count" aria-hidden="true"></span><span id="notif-count-text" class="sr-only"></span></span></button>
+        <div id="notif-panel" class="menu notif-panel" role="menu" hidden>
+          <div class="notif-panel-head"><span class="notif-panel-title">Notifications</span><button id="notif-mark-all" class="secondary menu-item notif-mark-all" type="button">Mark all read</button></div>
+          <p id="notif-status" class="hint notif-status" role="status" aria-live="polite" aria-atomic="true"></p>
+          <ul id="notif-list" class="notif-list"></ul>
+          <p id="notif-empty" class="hint notif-empty" hidden>No notifications yet.</p>
+          <button id="notif-more" class="secondary menu-item notif-more" type="button" hidden>Load more</button>
+        </div>
+      </div>
       <div class="user-menu">
         <button id="user-button" class="user-button secondary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu"><span id="user-initial" class="user-initial" aria-hidden="true"></span><span id="user-name" class="user-name"></span></button>
         <div id="user-menu" class="menu" role="menu" hidden><button id="sign-out" class="secondary menu-item" type="button" role="menuitem">Sign out</button></div>
@@ -41,6 +52,7 @@ export const webAppHtml = `<!doctype html>
       <section id="view-customers" aria-label="Customers" hidden></section>
       <section id="view-whatsapp" aria-label="WhatsApp" hidden></section>
       <section id="view-analytics" aria-label="Call analytics" hidden></section>
+      <section id="view-ai-calls" aria-label="AI calls" hidden></section>
     </main>
   </div>
   <p id="toast" class="toast" role="status" hidden></p>

@@ -98,7 +98,7 @@ export interface Features { customers: boolean; whatsapp: boolean }
 /** Run-state written by scheduled jobs; plain text, not user-editable. */
 export const jobKeys = {
   emailLastSent: "job.email.lastSent", retentionLastRun: "job.retention.lastRun", attachmentsLastRun: "job.whatsappAttachments.lastRun",
-  activityLastRun: "job.activity.lastRun",
+  activityLastRun: "job.activity.lastRun", notificationsLastRun: "job.notifications.lastRun",
 } as const;
 
 /**

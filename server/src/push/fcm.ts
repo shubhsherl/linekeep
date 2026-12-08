@@ -2,7 +2,7 @@ import type { Env } from "../env";
 
 interface ServiceAccount { client_email: string; private_key: string; project_id: string }
 
-export type PushData = { type: "message" | "assigned"; customerId: string; customerName: string; title: string; body: string };
+export type PushData = { type: "message" | "assigned" | "followup"; customerId: string; customerName: string; title: string; body: string };
 export type PushResult = "sent" | "invalid-token" | "failed";
 
 /** The sending key, or null when push is not configured (the feature is then silently off). */

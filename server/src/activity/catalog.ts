@@ -3,7 +3,7 @@
  * keys listed for that pair are kept: whatever else a caller passes is dropped, so message text, notes, phone
  * numbers, codes and file contents cannot reach the table by accident.
  */
-export const activityCategories = ["signin", "device", "customer", "whatsapp", "call", "admin", "voice"] as const;
+export const activityCategories = ["signin", "device", "customer", "whatsapp", "call", "admin", "voice", "scheduler", "automation"] as const;
 export type ActivityCategory = (typeof activityCategories)[number];
 
 export const activityChannels = ["app", "web", "admin", "system"] as const;
@@ -69,6 +69,7 @@ export const activityCatalog = {
     auto_replies_changed: ["change"],
     quick_messages_changed: ["change"],
     template_images_changed: ["change", "template"],
+    automation_rules_changed: ["change", "ruleId"],
   },
   // AI voice agents. Never a phone number, summary, transcript or the vendor's text.
   voice: {
@@ -81,6 +82,14 @@ export const activityCatalog = {
     followup: ["agent", "assigned", "template", "reason"],
     transcript_viewed: ["agent", "call"],
     recording_played: ["agent", "call"],
+  },
+  // Scheduled per-customer actions (send a template, place an AI call, remind the handler) run later by the cron.
+  scheduler: {
+    created: ["actionType", "count"],
+  },
+  // Rule-based automation: a dashboard-configured rule fired for a customer.
+  automation: {
+    rule_triggered: ["ruleId", "ruleName"],
   },
 } as const satisfies Record<ActivityCategory, Record<string, readonly string[]>>;
 

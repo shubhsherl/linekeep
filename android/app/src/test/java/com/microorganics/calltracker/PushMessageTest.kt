@@ -29,11 +29,20 @@ class PushMessageTest {
         assertEquals(PushNotification.ASSIGNED_NOTIFICATION_ID, push.notificationId)
     }
 
+    @Test fun parsesFollowupPayloadWithItsOwnNotificationId() {
+        val push = parsePushPayload(data("type" to "followup", "customerId" to "c3", "customerName" to "Asha Traders",
+            "title" to "Follow up needed", "body" to "Call back after 5pm"))!!
+        assertEquals("followup", push.type)
+        assertEquals("Call back after 5pm", push.body)
+        assertEquals(PushNotification.FOLLOWUP_NOTIFICATION_ID, push.notificationId)
+    }
+
     @Test fun missingTextFallsBackToDefaults() {
         val message = parsePushPayload(data("type" to "message", "customerId" to "c1", "customerName" to "Asha"))!!
         assertEquals("New WhatsApp message", message.title)
         assertEquals("Asha", message.body)
         assertEquals("New customer assigned", parsePushPayload(data("type" to "assigned", "customerId" to "c1"))!!.title)
+        assertEquals("Follow up needed", parsePushPayload(data("type" to "followup", "customerId" to "c1"))!!.title)
     }
 
     @Test fun rejectsUnknownTypesAndMissingCustomers() {

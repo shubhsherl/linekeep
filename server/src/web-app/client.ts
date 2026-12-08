@@ -1,3 +1,4 @@
+import { aiCallsClient } from "./ai-calls";
 import { analyticsClient } from "./analytics";
 import { callLogsClient } from "./call-logs";
 import { coreClient } from "./core";
@@ -17,6 +18,7 @@ ${customersClient}
 ${whatsappClient}
 ${analyticsClient}
 ${callLogsClient}
+${aiCallsClient}
 boot();
 })();
 `;

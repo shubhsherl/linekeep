@@ -79,6 +79,8 @@ export interface CallFilter {
   interested?: boolean;
   hasRecording?: boolean;
   hasTranscript?: boolean;
+  /** Restricts to calls whose customer is handled by one of these employees; a call with no customer never matches. Never undefined-means-all when sent: an empty array matches nothing. */
+  employeeIds?: string[];
 }
 
 const listColumns = `c.id, c.agent_id, c.customer_id, c.direction, c.phone, c.request_id, c.external_call_id, c.status, c.requested_by,
@@ -101,7 +103,7 @@ const interestPath = `('$.' || CASE WHEN COALESCE(json_extract(a.interested_foll
   THEN 'interested' ELSE COALESCE(json_extract(a.interested_follow_up, '$.interestField'), 'interested') END)`;
 const truthy = (path: string) => `(json_type(c.extracted, ${path}) = 'true' OR (json_type(c.extracted, ${path}) = 'text'
   AND lower(trim(json_extract(c.extracted, ${path}))) IN ('yes', 'true', 'interested', 'haan', 'हाँ', 'हां')))`;
-const interestedSql = truthy(interestPath);
+export const interestedSql = truthy(interestPath);
 
 function whereOf(filter: CallFilter, cursor?: CallCursor): { clause: string; bindings: (string | number)[] } {
   const conditions: string[] = [];
@@ -121,6 +123,13 @@ function whereOf(filter: CallFilter, cursor?: CallCursor): { clause: string; bin
   if (filter.interested) conditions.push(interestedSql);
   if (filter.hasRecording) conditions.push("(c.recording_key IS NOT NULL OR c.recording_url IS NOT NULL)");
   if (filter.hasTranscript) conditions.push("c.transcript IS NOT NULL");
+  if (filter.employeeIds) {
+    if (filter.employeeIds.length === 0) conditions.push("0");
+    else {
+      conditions.push(`c.customer_id IN (SELECT customer_id FROM customer_employees WHERE employee_id IN (${filter.employeeIds.map(() => "?").join(", ")}))`);
+      bindings.push(...filter.employeeIds);
+    }
+  }
   if (cursor) { conditions.push("(c.requested_at, c.id) < (?, ?)"); bindings.push(cursor.at, cursor.id); }
   return { clause: conditions.length ? `WHERE ${conditions.join(" AND ")}` : "", bindings };
 }

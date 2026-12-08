@@ -70,7 +70,7 @@ function initialsOf(name) {
 }
 
 // ---- Routes ----------------------------------------------------------------------------------------------------------
-const ROUTE_VIEWS = ['customers', 'whatsapp', 'analytics'];
+const ROUTE_VIEWS = ['customers', 'whatsapp', 'analytics', 'ai-calls'];
 function safeDecode(part) { try { return decodeURIComponent(part); } catch { return part; } }
 // '#whatsapp/cus_1', '#analytics/calls?type=missed' -> { view, parts, query }. Unknown views fall back to customers.
 function parseRoute(hash) {

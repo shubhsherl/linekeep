@@ -520,6 +520,7 @@ function closeUserMenu() {
   byId('user-menu').hidden = true;
 }
 function toggleUserMenu() {
+  closeNotifPanel();
   const open = byId('user-menu').hidden;
   byId('user-button').setAttribute('aria-expanded', String(open));
   byId('user-menu').hidden = !open;
@@ -538,8 +539,160 @@ byId('user-button').addEventListener('keydown', (event) => {
   if (event.key === 'ArrowDown' && byId('user-menu').hidden) { event.preventDefault(); toggleUserMenu(); }
 });
 
+// ---- Notifications: a bell in the topbar, shared by every view. Mark-read is optimistic; a failed call is caught up
+// by the next badge refresh or list reload rather than retried. ----------------------------------------------------
+const NOTIF_PAGE_SIZE = 20;
+const NOTIF_TITLES = { message: 'New message', assigned: 'New customer assigned', followup: 'Follow up needed' };
+let notifItems = [];
+let notifSeen = new Set();
+let notifNextCursor = null;
+let notifLoaded = false;
+let notifLoading = false;
+let notifVersion = 0;
+function renderNotifBadge(count) {
+  byId('notif-badge').hidden = count <= 0;
+  byId('notif-count').textContent = count > 0 ? unreadLabel(count) : '';
+  byId('notif-count-text').textContent = count > 0 ? count + ' unread ' + plural(count, 'notification', 'notifications') : '';
+}
+async function refreshNotifBadge() {
+  try {
+    const data = await api('/notifications/unread-count');
+    renderNotifBadge(data && Number.isInteger(data.count) && data.count > 0 ? data.count : 0);
+  } catch { /* The badge just stays as it was; the next poll or sign-in tries again. */ }
+}
+lifecycle.signedIn.push(refreshNotifBadge);
+lifecycle.liveChange.push(() => refreshNotifBadge());
+function resetNotif() {
+  notifItems = [];
+  notifSeen = new Set();
+  notifNextCursor = null;
+  notifLoaded = false;
+  notifLoading = false;
+  notifVersion++;
+  closeNotifPanel();
+  clearNode(byId('notif-list'));
+  byId('notif-empty').hidden = true;
+  byId('notif-more').hidden = true;
+  byId('notif-status').textContent = '';
+  renderNotifBadge(0);
+}
+lifecycle.signedOut.push(resetNotif);
+function readNotification(raw) {
+  if (!raw || typeof raw.id !== 'string' || !raw.id || typeof raw.customerId !== 'string' || !raw.customerId) return null;
+  const type = raw.type === 'message' || raw.type === 'assigned' || raw.type === 'followup' ? raw.type : 'message';
+  return {
+    id: raw.id,
+    type,
+    customerId: raw.customerId,
+    customerName: typeof raw.customerName === 'string' ? raw.customerName : '',
+    title: typeof raw.title === 'string' && raw.title ? raw.title : NOTIF_TITLES[type],
+    body: typeof raw.body === 'string' ? raw.body : '',
+    createdAt: typeof raw.createdAt === 'string' ? raw.createdAt : null,
+    read: raw.read === true
+  };
+}
+function notifRow(item) {
+  const li = element('li');
+  const button = element('button', undefined, 'notif-item' + (item.read ? '' : ' notif-unread'));
+  button.type = 'button';
+  button.setAttribute('role', 'menuitem');
+  button.append(element('span', undefined, 'notif-dot'));
+  const body = element('div', undefined, 'notif-body');
+  const title = element('p', item.title + (item.customerName ? ' · ' + item.customerName : ''), 'notif-title');
+  body.append(title);
+  if (item.body) body.append(element('p', item.body, 'notif-text'));
+  body.append(element('p', dateText(item.createdAt), 'notif-time'));
+  button.append(body);
+  button.addEventListener('click', () => openNotification(item));
+  li.append(button);
+  return li;
+}
+function renderNotifList() {
+  byId('notif-list').replaceChildren(...notifItems.map(notifRow));
+  byId('notif-empty').hidden = notifItems.length > 0;
+  byId('notif-more').hidden = !notifNextCursor;
+}
+async function loadNotifications(more) {
+  if (more ? (notifLoading || !notifNextCursor) : notifLoading) return;
+  const mine = ++notifVersion;
+  notifLoading = true;
+  byId('notif-status').textContent = more ? 'Loading more…' : 'Loading…';
+  const params = new URLSearchParams({ limit: String(NOTIF_PAGE_SIZE) });
+  if (more && notifNextCursor) params.set('cursor', notifNextCursor);
+  if (!more) { notifItems = []; notifSeen = new Set(); notifNextCursor = null; }
+  try {
+    const data = await api('/notifications?' + params.toString());
+    if (mine !== notifVersion) return;
+    if (!data || !Array.isArray(data.items)) throw new Error('The server returned an unreadable notification list.');
+    for (const raw of data.items) {
+      const item = readNotification(raw);
+      if (item && !notifSeen.has(item.id)) { notifSeen.add(item.id); notifItems.push(item); }
+    }
+    notifNextCursor = typeof data.nextCursor === 'string' && data.nextCursor ? data.nextCursor : null;
+    notifLoaded = true;
+    byId('notif-status').textContent = '';
+    renderNotifList();
+  } catch (error) {
+    if (mine !== notifVersion) return;
+    byId('notif-status').textContent = errorMessage(error);
+  } finally {
+    if (mine === notifVersion) notifLoading = false;
+  }
+}
+async function markNotifRead(id) {
+  const item = notifItems.find((entry) => entry.id === id);
+  if (item) item.read = true;
+  try {
+    await api('/notifications/' + encodeURIComponent(id) + '/read', { method: 'POST', body: {} });
+  } catch { /* A later badge refresh or list reload corrects this either way. */ }
+  refreshNotifBadge();
+}
+async function markAllNotifsRead() {
+  const button = byId('notif-mark-all');
+  button.disabled = true;
+  try {
+    await api('/notifications/read-all', { method: 'POST', body: {} });
+    for (const item of notifItems) item.read = true;
+    renderNotifList();
+    renderNotifBadge(0);
+  } catch (error) {
+    byId('notif-status').textContent = errorMessage(error);
+  } finally {
+    button.disabled = false;
+  }
+}
+// A message notification opens its WhatsApp conversation; assigned and follow-up notifications open the customer.
+function openNotification(item) {
+  closeNotifPanel();
+  if (!item.read) markNotifRead(item.id);
+  location.hash = (item.type === 'message' ? '#whatsapp/' : '#customers/') + encodeURIComponent(item.customerId);
+}
+function closeNotifPanel() {
+  byId('notif-button').setAttribute('aria-expanded', 'false');
+  byId('notif-panel').hidden = true;
+}
+function toggleNotifPanel() {
+  closeUserMenu();
+  const open = byId('notif-panel').hidden;
+  byId('notif-button').setAttribute('aria-expanded', String(open));
+  byId('notif-panel').hidden = !open;
+  if (open && !notifLoaded) loadNotifications(false);
+}
+byId('notif-button').addEventListener('click', toggleNotifPanel);
+byId('notif-mark-all').addEventListener('click', markAllNotifsRead);
+byId('notif-more').addEventListener('click', () => loadNotifications(true));
+document.addEventListener('click', (event) => {
+  if (!byId('notif-panel').hidden && !event.target.closest('.notif-menu')) closeNotifPanel();
+});
+byId('notif-panel').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') { closeNotifPanel(); byId('notif-button').focus(); }
+});
+byId('notif-button').addEventListener('keydown', (event) => {
+  if (event.key === 'Escape') closeNotifPanel();
+});
+
 // ---- Router ---------------------------------------------------------------------------------------------------------------------------------
-const VIEW_TITLES = { customers: 'Customers', whatsapp: 'WhatsApp', analytics: 'Call analytics' };
+const VIEW_TITLES = { customers: 'Customers', whatsapp: 'WhatsApp', analytics: 'Call analytics', 'ai-calls': 'AI calls' };
 const mountedViews = new Set();
 let activeView = '';
 function showRoute() {

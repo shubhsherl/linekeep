@@ -409,6 +409,12 @@ export function createCustomerRepository(db: D1Database, clock: Clock = () => ne
 
     getCustomer: find,
 
+    /** Employee ids currently assigned to this customer, read fresh (a reassignment since an action was scheduled is respected). */
+    async handlersFor(customerId: string): Promise<string[]> {
+      const rows = await db.prepare("SELECT employee_id FROM customer_employees WHERE customer_id = ?").bind(customerId).all<{ employee_id: string }>();
+      return rows.results.map((row) => row.employee_id);
+    },
+
     /** Live customers keyed by `phone_key`, for decorating other feeds. Unknown keys are simply absent. */
     async matchByPhoneKeys(keys: string[]): Promise<Map<string, { id: string; name: string }>> {
       const unique = [...new Set(keys)].filter((key) => /^\d{8,10}$/.test(key)).slice(0, 90);

@@ -16,7 +16,7 @@ class MainNavigationTest {
 
     @Test fun topTabsAreInTheRequestedOrder() {
         assertEquals(listOf("Setup", "Advanced"), SettingsSection.entries.map { it.label })
-        assertEquals(listOf("Analytics", "Call logs"), AnalyticsSection.entries.map { it.label })
+        assertEquals(listOf("Analytics", "Call logs", "AI calls"), AnalyticsSection.entries.map { it.label })
     }
 
     @Test fun savedIndexesFallBackToTheFirstEntry() {
@@ -26,12 +26,14 @@ class MainNavigationTest {
         assertEquals(SettingsSection.ADVANCED, SettingsSection.fromIndex(1))
         assertEquals(SettingsSection.SETUP, SettingsSection.fromIndex(5))
         assertEquals(AnalyticsSection.CALL_LOGS, AnalyticsSection.fromIndex(1))
+        assertEquals(AnalyticsSection.AI_CALLS, AnalyticsSection.fromIndex(2))
         assertEquals(AnalyticsSection.ANALYTICS, AnalyticsSection.fromIndex(5))
     }
 
     @Test fun notificationTapsOpenCustomersOrWhatsApp() {
         assertEquals(MainDestination.CHATS, parseOpenRequest("message", "c1", "Asha")!!.destination())
         assertEquals(MainDestination.CUSTOMERS, parseOpenRequest("assigned", "c1", null)!!.destination())
+        assertEquals(MainDestination.CUSTOMERS, parseOpenRequest("followup", "c1", null)!!.destination())
     }
 
     @Test fun conversationsHideTheBottomBar() {

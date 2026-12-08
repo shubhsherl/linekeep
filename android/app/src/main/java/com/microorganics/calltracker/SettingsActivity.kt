@@ -302,6 +302,8 @@ class SettingsActivity : ComponentActivity() {
                     inspectFolder = { app.scope.launch { app.repository.inspectRecordingFolder() } },
                     customers = app.customers,
                     analytics = app.analytics,
+                    aiCalls = app.aiCalls,
+                    notifications = app.notifications,
                     scope = app.scope,
                     openRequest = openRequest,
                     consumeOpenRequest = { openRequest = null },
@@ -494,6 +496,8 @@ private fun DeviceScreen(
     inspectFolder: () -> Unit,
     customers: CustomersRepository,
     analytics: AnalyticsRepository,
+    aiCalls: AiCallsRepository,
+    notifications: NotificationsRepository,
     scope: CoroutineScope,
     openRequest: OpenRequest?,
     consumeOpenRequest: () -> Unit,
@@ -505,11 +509,14 @@ private fun DeviceScreen(
     val destination = MainDestination.fromIndex(destinationIndex)
     val unreadChats by customers.unreadChats.collectAsStateWithLifecycle()
     val employeeProfile by customers.profile.collectAsStateWithLifecycle()
+    val unreadNotifications by notifications.unreadCount.collectAsStateWithLifecycle()
+    var notificationCenterOpen by rememberSaveable { mutableStateOf(false) }
     // Totals refresh on app resume, whenever the WhatsApp destination is shown (including coming back from a conversation).
     LifecycleResumeEffect(Unit) {
         scope.launch { customers.refreshUnread() }
         // Role and team changes made by the administrator arrive here (at most every ten minutes, not polled).
         scope.launch { customers.refreshProfileIfStale() }
+        scope.launch { notifications.refreshUnreadCount() }
         onPauseOrDispose { }
     }
     // Only the id survives recreation; names and phone numbers are re-read from the in-memory repository.
@@ -517,6 +524,12 @@ private fun DeviceScreen(
     var conversationName by remember { mutableStateOf("") }
     var conversationPhone by remember { mutableStateOf("") }
     LaunchedEffect(destination, conversationId) { if (chatsVisible(destination) && conversationId == null) customers.refreshUnread() }
+    // The notification bell's count also catches up right after a sync finishes, not just on resume.
+    var syncWasBusy by remember { mutableStateOf(status.busy) }
+    LaunchedEffect(status.busy) {
+        if (syncWasBusy && !status.busy) scope.launch { notifications.refreshUnreadCount() }
+        syncWasBusy = status.busy
+    }
     // Foreground-only polling of the version marker: every 5 s while a conversation is open, otherwise every 15 s, stretching
     // while nothing changes (see PollPolicy). The loop restarts, back at the base interval, on every screen or lifecycle change.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -543,7 +556,7 @@ private fun DeviceScreen(
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            if (showsBottomBar(conversationId) && !keyboardOpen) {
+            if (showsBottomBar(conversationId) && !notificationCenterOpen && !keyboardOpen) {
                 MainNavigationBar(destination, unreadChats) { destinationIndex = it.ordinal }
             }
         },
@@ -560,6 +573,21 @@ private fun DeviceScreen(
                         customers.closeConversation()
                         conversationId = null
                     },
+                    modifier = Modifier.widthIn(max = 640.dp).weight(1f),
+                )
+            } else if (notificationCenterOpen) {
+                NotificationCenterScreen(
+                    repository = notifications,
+                    scope = scope,
+                    onOpen = { item ->
+                        notificationCenterOpen = false
+                        item.customerId?.let { id ->
+                            val request = OpenRequest(item.type, id, item.customerName.orEmpty())
+                            destinationIndex = request.destination().ordinal
+                            openConversation(id, request.customerName, "")
+                        }
+                    },
+                    onClose = { notificationCenterOpen = false },
                     modifier = Modifier.widthIn(max = 640.dp).weight(1f),
                 )
             } else {
@@ -584,6 +612,7 @@ private fun DeviceScreen(
                         )
                         Text("Calls, kept together", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                    NotificationBell(unreadNotifications, { notificationCenterOpen = true })
                 }
                 when (destination) {
                     MainDestination.SETTINGS -> SectionTabs(SettingsSection.entries.map { it.label }, settingsIndex) { settingsIndex = it }
@@ -620,6 +649,7 @@ private fun DeviceScreen(
                         MainDestination.ANALYTICS -> when (AnalyticsSection.fromIndex(analyticsIndex)) {
                             AnalyticsSection.ANALYTICS -> AnalyticsTab(analytics, scope, employeeProfile)
                             AnalyticsSection.CALL_LOGS -> CallLogsTab(analytics, scope, employeeProfile)
+                            AnalyticsSection.AI_CALLS -> AiCallsTab(aiCalls, scope, employeeProfile)
                         }
                         MainDestination.SETTINGS -> when (SettingsSection.fromIndex(settingsIndex)) {
                             SettingsSection.SETUP -> SetupScreen(status, content, access, granting, setupFailure, grant, server, scanMessage, scan, enroll, sync, reset)

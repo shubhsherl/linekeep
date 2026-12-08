@@ -5,6 +5,7 @@ import java.io.IOException
 
 internal const val PUSH_TYPE_MESSAGE = "message"
 internal const val PUSH_TYPE_ASSIGNED = "assigned"
+internal const val PUSH_TYPE_FOLLOWUP = "followup"
 
 private const val MAX_ID_CHARS = 128
 private const val MAX_NAME_CHARS = 200
@@ -70,23 +71,32 @@ internal data class PushNotification(
 ) {
     /** A newer notification with the same tag and id replaces the older one, so one chat never stacks. */
     val tag: String get() = customerId
-    val notificationId: Int get() = if (type == PUSH_TYPE_MESSAGE) MESSAGE_NOTIFICATION_ID else ASSIGNED_NOTIFICATION_ID
+    val notificationId: Int get() = when (type) {
+        PUSH_TYPE_MESSAGE -> MESSAGE_NOTIFICATION_ID
+        PUSH_TYPE_ASSIGNED -> ASSIGNED_NOTIFICATION_ID
+        else -> FOLLOWUP_NOTIFICATION_ID
+    }
 
     companion object {
         const val MESSAGE_NOTIFICATION_ID = 1001
         const val ASSIGNED_NOTIFICATION_ID = 1002
+        const val FOLLOWUP_NOTIFICATION_ID = 1003
     }
 }
 
-/** Returns null for anything that is not a well-formed `message` or `assigned` push; missing text falls back to a default. */
+/** Returns null for anything that is not a well-formed `message`, `assigned` or `followup` push; missing text falls back to a default. */
 internal fun parsePushPayload(data: Map<String, String>): PushNotification? {
     val type = data["type"]?.trim()
-    if (type != PUSH_TYPE_MESSAGE && type != PUSH_TYPE_ASSIGNED) return null
+    if (type != PUSH_TYPE_MESSAGE && type != PUSH_TYPE_ASSIGNED && type != PUSH_TYPE_FOLLOWUP) return null
     val customerId = data["customerId"]?.trim().orEmpty()
     if (customerId.isEmpty() || customerId.length > MAX_ID_CHARS) return null
     val name = data["customerName"]?.trim().orEmpty().take(MAX_NAME_CHARS)
     val title = data["title"]?.trim().orEmpty().ifEmpty {
-        if (type == PUSH_TYPE_MESSAGE) "New WhatsApp message" else "New customer assigned"
+        when (type) {
+            PUSH_TYPE_MESSAGE -> "New WhatsApp message"
+            PUSH_TYPE_ASSIGNED -> "New customer assigned"
+            else -> "Follow up needed"
+        }
     }.take(MAX_TITLE_CHARS)
     val body = data["body"]?.trim().orEmpty().ifEmpty { name }.take(MAX_BODY_CHARS)
     return PushNotification(type, customerId, name, title, body)
@@ -100,7 +110,7 @@ internal fun shouldPostPush(push: PushNotification, appInForeground: Boolean, op
 internal data class OpenRequest(val type: String, val customerId: String, val customerName: String)
 
 internal fun parseOpenRequest(type: String?, customerId: String?, customerName: String?): OpenRequest? {
-    if (type != PUSH_TYPE_MESSAGE && type != PUSH_TYPE_ASSIGNED) return null
+    if (type != PUSH_TYPE_MESSAGE && type != PUSH_TYPE_ASSIGNED && type != PUSH_TYPE_FOLLOWUP) return null
     val id = customerId?.trim().orEmpty()
     if (id.isEmpty() || id.length > MAX_ID_CHARS) return null
     return OpenRequest(type, id, customerName?.trim().orEmpty().take(MAX_NAME_CHARS))

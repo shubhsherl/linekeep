@@ -1,3 +1,4 @@
+import { aiCallsStyles } from "./ai-calls";
 import { analyticsStyles } from "./analytics";
 import { callLogsStyles } from "./call-logs";
 import { customersStyles } from "./customers";
@@ -87,7 +88,25 @@ dialog .actions { justify-content: flex-end; margin-top: 18px; }
 .main-nav a[aria-current=page] { color: var(--accent); font-weight: 650; border-color: var(--accent); }
 .tab-badge, .unread-badge { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--wa-green-dark); color: var(--white); font-size: 11px; font-weight: 700; line-height: 18px; font-variant-numeric: tabular-nums; }
 .tab-badge { margin-left: 6px; }
-.user-menu { position: relative; margin-left: auto; }
+.notif-menu { position: relative; margin-left: auto; }
+.notif-panel { width: min(360px, calc(100vw - 32px)); max-height: min(480px, calc(100vh - 80px)); overflow-y: auto; padding: 10px; }
+.notif-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 2px 6px 6px; }
+.notif-panel-title { font-size: 13px; font-weight: 700; }
+.notif-mark-all { width: auto; min-height: 28px; padding: 2px 8px; font-size: 12px; }
+.notif-status { margin: 0; min-height: 16px; padding: 0 6px; }
+.notif-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.notif-item { width: 100%; align-items: flex-start; gap: 8px; min-height: 0; padding: 8px; border: 0 !important; border-radius: 6px; background: transparent; color: inherit; font-weight: 400; text-align: left; }
+.notif-item:hover:not(:disabled) { background: var(--hover); }
+.notif-item.notif-unread { background: #eef6f4; }
+.notif-dot { flex: 0 0 auto; width: 8px; height: 8px; margin-top: 6px; border-radius: 50%; background: var(--wa-green-dark); }
+.notif-item:not(.notif-unread) .notif-dot { visibility: hidden; }
+.notif-body { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.notif-title { font-weight: 600; overflow-wrap: anywhere; }
+.notif-text { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.notif-time { color: var(--muted); font-size: 11px; }
+.notif-empty { margin: 4px 6px; }
+.notif-more { width: 100%; justify-content: center; }
+.user-menu { position: relative; }
 .user-button { gap: 8px; min-height: 36px; }
 .user-initial { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); color: var(--white); font-size: 11px; }
 .user-name { max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -97,8 +116,7 @@ main { width: min(1360px, calc(100% - 32px)); margin: 0 auto; padding: 16px 0 32
 main:focus { outline: none; }
 .view-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-bottom: 12px; }
 .role-badge { padding: 1px 6px; border-radius: 4px; background: #e3ecfb; color: #25477e; font-size: 11px; font-weight: 700; }
-.scope-control { display: flex; align-items: center; gap: 4px; margin-left: auto; }
-.scope-control + .user-menu { margin-left: 0; }
+.scope-control { display: flex; align-items: center; gap: 4px; }
 .scope-segment { min-height: 30px; padding: 2px 10px; }
 .scope-segment[aria-pressed=true] { background: var(--accent); border-color: var(--accent); color: var(--white); }
 .scope-segment[aria-pressed=true]:hover:not(:disabled) { background: var(--accent-hover); }
@@ -116,4 +134,4 @@ main:focus { outline: none; }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
 `;
 
-export const webAppStyles = [baseStyles, customersStyles, whatsappStyles, analyticsStyles, callLogsStyles].join("\n");
+export const webAppStyles = [baseStyles, customersStyles, whatsappStyles, analyticsStyles, callLogsStyles, aiCallsStyles].join("\n");

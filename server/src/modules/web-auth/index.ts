@@ -17,6 +17,8 @@ import { profileExtras } from "../identity/scope";
 import { createDeviceEmployeeRoutes } from "../device-employee";
 import { createDeviceWhatsAppConfigRoutes } from "../whatsapp/config-routes";
 import { createDeviceCustomerRoutes } from "../customers";
+import { createDeviceNotificationsRoutes } from "../notifications";
+import { createDeviceVoiceRoutes } from "../voice";
 import { createDeviceWhatsAppMediaRoutes } from "../whatsapp/media";
 import { createDeviceWhatsAppOutboundRoutes } from "../whatsapp/outbound-routes";
 import { createWebCallRoutes } from "./calls";
@@ -233,6 +235,8 @@ export function createWebRoutes() {
   web.route("/", createDeviceWhatsAppConfigRoutes(webAccess));
   web.route("/", createDeviceWhatsAppMediaRoutes(webAccess));
   web.route("/", createDeviceWhatsAppOutboundRoutes(webAccess));
+  web.route("/", createDeviceNotificationsRoutes(webAccess));
+  web.route("/", createDeviceVoiceRoutes(webAccess));
   web.route("/", createWebCallRoutes(webAccess));
   return web;
 }

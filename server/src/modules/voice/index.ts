@@ -8,6 +8,8 @@ import { createCustomerRepository } from "../../data/customers";
 import { csvCell, dayWindow } from "../../data/activity";
 import { defer } from "../../http/defer";
 import { ApiError } from "../../http/errors";
+import { deviceAccess, type DeviceBindings, type EmployeeAccess } from "../identity";
+import { employeeScope, narrowEmployees } from "../identity/scope";
 import { constantTimeEqual } from "../../security/web-crypto";
 import { requireFeature } from "../../settings/gate";
 import { getProvider, listProviders } from "../../voice/providers";
@@ -98,7 +100,7 @@ function lastDays(days: number): { from: string; to: string } {
 const istStamp = (iso: string) => new Date(Date.parse(iso) + 330 * 60_000).toISOString().slice(0, 19).replace("T", " ");
 const exportHeader = ["time_ist", "direction", "customer", "phone", "agent", "status", "duration_seconds", "outcome", "interested", "district", "state", "business_type", "callback_time", "summary"];
 
-async function callOr404(context: Context<AppBindings>): Promise<CallDetailRow> {
+async function callOr404<B extends AppBindings>(context: Context<B>): Promise<CallDetailRow> {
   const id = callId.safeParse(context.req.param("callId"));
   const row = id.success ? await createVoiceRepository(context.env.DB).getCall(id.data) : null;
   if (!row) throw new ApiError(404, "NOT_FOUND", "AI call not found");
@@ -318,6 +320,66 @@ export function createAdminVoiceRoutes(authorize: MiddlewareHandler<AppBindings>
     const { cursor, limit } = parseBody(z.strictObject({ cursor: z.string().min(1).max(512).optional(), limit: listQuery.shape.limit }), queryValues(context.req.url));
     const page = await createVoiceRepository(context.env.DB).listCalls({ customerId: id }, { cursor: cursor ? decodeCursor(cursor) : undefined, limit: limit ?? 10 });
     return context.json({ requestId: context.get("requestId"), items: page.items.map(callDto), nextCursor: page.nextCursor ? encodeCursor(page.nextCursor) : null });
+  });
+
+  return routes;
+}
+
+const deviceFilterFields = {
+  agentId: agentId.optional(),
+  customerId: customerId.optional(),
+  status: z.enum(callStatuses).optional(),
+  outcome: z.string().trim().min(1).max(200).optional(),
+  from: calendarDate.optional(),
+  to: calendarDate.optional(),
+};
+const deviceListQuery = z.strictObject({
+  ...deviceFilterFields,
+  employeeId: z.string().min(1).max(256).optional(),
+  cursor: z.string().min(1).max(512).optional(),
+  limit: z.string().regex(/^\d+$/).transform(Number).pipe(z.number().int().min(1).max(MAX_PAGE)).optional(),
+});
+
+/** True when `customerId` is one the caller (or, for a manager, their team) handles; false for no customer or out of scope. */
+async function callInScope(context: Context<DeviceBindings>, customerId: string | null, employeeIds: string[]): Promise<boolean> {
+  return customerId !== null && (await createCustomerRepository(context.env.DB).getCustomer(customerId, { employeeIds })) !== null;
+}
+
+/**
+ * Mount at /v1/device and /v1/web: the AI calls for customers the signed-in employee handles (a manager: also their
+ * active reports'), narrowed by the optional `employeeId=<id|me|team>` filter. Read-only; a call outside the
+ * caller's scope, or with no customer at all, answers 404, same as an unknown one.
+ */
+export function createDeviceVoiceRoutes(access: EmployeeAccess = deviceAccess) {
+  const routes = new Hono<DeviceBindings>();
+  routes.use("/voice/*", async (context, next) => {
+    context.header("Cache-Control", "private, no-store");
+    await next();
+  }, access.authorize, requireFeature("customers"));
+
+  routes.get("/voice/calls", async (context) => {
+    const { cursor, limit, from, to, employeeId, ...rest } = parseBody(deviceListQuery, queryValues(context.req.url));
+    const employeeIds = narrowEmployees(await employeeScope(context), employeeId);
+    const { start, end } = dayWindow(from, to);
+    const filter: CallFilter = { ...rest, start, end, employeeIds };
+    const page = await createVoiceRepository(context.env.DB).listCalls(filter, { cursor: cursor ? decodeCursor(cursor) : undefined, limit: limit ?? 25 });
+    return context.json({ requestId: context.get("requestId"), items: page.items.map(callDto), nextCursor: page.nextCursor ? encodeCursor(page.nextCursor) : null });
+  });
+
+  routes.get("/voice/calls/:callId", async (context) => {
+    const row = await callOr404(context);
+    const employee = await employeeScope(context);
+    if (!(await callInScope(context, row.customer_id, employee.employeeIds))) throw new ApiError(404, "NOT_FOUND", "AI call not found");
+    return context.json({ requestId: context.get("requestId"), call: callDetailDto(row) });
+  });
+
+  routes.get("/voice/calls/:callId/recording", async (context) => {
+    const row = await callOr404(context);
+    const employee = await employeeScope(context);
+    if (!(await callInScope(context, row.customer_id, employee.employeeIds))) throw new ApiError(404, "NOT_FOUND", "AI call not found");
+    if (row.recording_key) return serveStoredFile(context.env, context.req.raw, { key: row.recording_key, mimeType: null, fileName: `ai-call-${row.id}` });
+    if (row.recording_url?.startsWith("https://")) return context.json({ requestId: context.get("requestId"), stored: false, url: row.recording_url, mayExpire: true });
+    throw new ApiError(404, "NOT_FOUND", "This call has no recording");
   });
 
   return routes;
